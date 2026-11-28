@@ -1,3 +1,4 @@
+import { visitStay } from '@trek/shared'
 import type { Assignment, Place, PlaceFieldOrigins, RoadtripStopType } from '@trek/shared'
 import { originsAfterPick, resultOrigin } from './placeFieldOrigins'
 import { pendingImagePayload, type PendingImagePayload, type PendingPlaceImage } from './placeImageChoice'
@@ -35,6 +36,7 @@ export interface PlaceFormData {
   // the form opened with an assignment in context; both forms drop it from the
   // submit payload when unchanged, and useTripPlanner strips it off the place
   // update and PUTs it per assignment instead.
+  assignment_stay_minutes?: string
   assignment_notes?: string
   // What kind of stop on a drive this is, if any (#1797). Optional and absent from
   // DEFAULT_FORM for the same reason as image_url: a missing key writes nothing, and a
@@ -129,7 +131,7 @@ export function placeEditForm(
     ...extra,
     // The day-specific note rides only with an assignment in context (#2163);
     // otherwise the key stays absent so submit never sends a notes write.
-    ...(assignment ? { assignment_notes: assignment.notes || '' } : {}),
+    ...(assignment ? { assignment_notes: assignment.notes || '', assignment_stay_minutes: String(visitStay(assignment)) } : {}),
   }
 }
 
@@ -334,7 +336,7 @@ export interface PlaceFormPayload extends Omit<PlaceFormData, 'lat' | 'lng' | 'c
 export function placeFormPayload<E extends object = object>(
   form: PlaceFormData,
   pendingFiles: File[],
-  assignment: Pick<Assignment, 'notes'> | null | undefined,
+  assignment: (Pick<Assignment, 'notes'> & Partial<Pick<Assignment, 'stay_minutes' | 'place'>>) | null | undefined,
   extra?: (lat: number | null, lng: number | null) => E,
   pendingImage: PendingPlaceImage | null = null,
 ): PlaceFormPayload & E {
@@ -351,6 +353,10 @@ export function placeFormPayload<E extends object = object>(
   } as PlaceFormPayload & E
   if (!assignment || (form.assignment_notes ?? '') === (assignment.notes ?? '')) {
     delete payload.assignment_notes
+  }
+  if (!assignment || form.end_time || form.assignment_stay_minutes === undefined ||
+      Number(form.assignment_stay_minutes) === (assignment.stay_minutes ?? assignment.place?.duration_minutes ?? 60)) {
+    delete payload.assignment_stay_minutes
   }
   return payload
 }

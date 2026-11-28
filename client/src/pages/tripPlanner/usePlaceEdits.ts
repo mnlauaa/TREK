@@ -109,7 +109,7 @@ export function usePlaceEdits(options: PlaceEditsOptions) {
       // Always strip time fields from place update: time is per-assignment only.
       // Same for the day-specific note (#2163): it belongs to the assignment,
       // never to the pool place.
-      const { place_time, end_time, assignment_notes, ...placeData } = data
+      const { place_time, end_time, assignment_notes, assignment_stay_minutes, ...placeData } = data
       await tripActions.updatePlace(tripId, editingPlace.id, placeData)
       // If editing from assignment context, save time per-assignment
       if (editingAssignmentId) {
@@ -125,6 +125,9 @@ export function usePlaceEdits(options: PlaceEditsOptions) {
               place_time: place_time === undefined ? current.start : place_time || null,
               end_time: end_time === undefined ? current.end : end_time || null,
             })
+          }
+          if (assignment_stay_minutes !== undefined) {
+            await tripActions.setAssignmentStay(tripId, Number(dayKey), editingAssignmentId, Number(assignment_stay_minutes))
           }
           // The form only includes assignment_notes when the user changed it, so
           // an untouched note never produces a PUT (#2163). '' clears like null.

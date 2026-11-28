@@ -1,3 +1,4 @@
+import { VisitStayField } from '../../../../components/Planner/timing/VisitStayField'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react'
 import { MapPin } from 'lucide-react'
 import MSheet from '../../../components/MSheet'
@@ -348,6 +349,8 @@ export default function MPlaceEditSheet({ planner, onOpenExpense }: MPlaceEditSh
               dayAssignments={dayAssignments}
               hasTimeError={hasTimeError}
             />
+            {form.assignment_stay_minutes !== undefined && !planner.tours.some(tour => tour.place_id === sheetPlace.id) && <VisitStayField
+              value={form.assignment_stay_minutes} onChange={v => handleChange('assignment_stay_minutes', v)} fixedEnd={!!form.end_time} />}
             <Eyebrow className="mb-[5px] mt-3 uppercase">{t('places.assignmentNotes')}</Eyebrow>
             <textarea
               value={form.assignment_notes ?? ''}

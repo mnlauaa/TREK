@@ -1973,7 +1973,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                                   </Tooltip>
                                 )}
                               </div>
-                              <DayPlanPlaceSubline timing={timingPlan && !dayRowTour && !assignment.route_excluded ? <VisitTimingChips assignment={assignment} day={day} tripId={tripId} plan={timingPlan} editable={canEditDays} /> : undefined} place={place} cat={cat} tourTimes={tourTimes} isTourPlace={!!isTourPlace} timeFormat={timeFormat} assignmentId={assignment.id} tourStageKey={assignment.tour_stage_key} />
+                              <DayPlanPlaceSubline timing={timingPlan && !dayRowTour && !assignment.route_excluded ? <VisitTimingChips assignment={assignment} plan={timingPlan} /> : undefined} place={place} cat={cat} tourTimes={tourTimes} isTourPlace={!!isTourPlace} timeFormat={timeFormat} assignmentId={assignment.id} tourStageKey={assignment.tour_stage_key} />
                               {/* TIME-02: the tour's end runs past the start of the day's next timed item. */}
                               {dayRowTour && <TourOverrunLine overrun={dayItemOverrun(merged, idx, day.id, tourOfPlace)} />}
                               {assignment.notes && (

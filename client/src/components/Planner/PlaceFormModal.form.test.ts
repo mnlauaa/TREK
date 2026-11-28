@@ -52,6 +52,7 @@ describe('placeEditForm', () => {
       transport_mode: 'walking',
       website: 'https://louvre.fr',
       assignment_notes: 'Day note',
+      assignment_stay_minutes: '60',
     });
   });
 
@@ -168,5 +169,27 @@ describe('placeFormPayload', () => {
     });
     // A dropped picture is the field's null, and it is saved as such.
     expect(placeFormPayload({ ...form, image_url: null }, [], null).image_url).toBeNull();
+  });
+});
+
+describe('visit stay draft payload', () => {
+  it('sends only a changed duration for the selected visit', () => {
+    const form = placeEditForm(PLACE, ASSIGNMENT);
+    expect(placeFormPayload(form, [], ASSIGNMENT)).not.toHaveProperty('assignment_stay_minutes');
+    expect(placeFormPayload({ ...form, assignment_stay_minutes: '90' }, [], ASSIGNMENT)).toHaveProperty(
+      'assignment_stay_minutes',
+      '90'
+    );
+    expect(placeFormPayload({ ...form, assignment_stay_minutes: '0' }, [], ASSIGNMENT)).toHaveProperty(
+      'assignment_stay_minutes',
+      '0'
+    );
+  });
+  it('does not send duration without visit context or while a fixed End controls it', () => {
+    const form = { ...placeEditForm(PLACE, ASSIGNMENT), assignment_stay_minutes: '90' };
+    expect(placeFormPayload(form, [], null)).not.toHaveProperty('assignment_stay_minutes');
+    expect(placeFormPayload({ ...form, end_time: '12:00' }, [], ASSIGNMENT)).not.toHaveProperty(
+      'assignment_stay_minutes'
+    );
   });
 });

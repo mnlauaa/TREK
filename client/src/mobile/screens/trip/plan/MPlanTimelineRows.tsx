@@ -209,9 +209,9 @@ export function PlaceRow({ assignment, fullPlace, tour, linkedReservations, chro
           )}
         </div>
         {tour && <div className="mt-[2px]"><TourDayRowFacts tour={tour} assignmentId={assignment.id} mobile /></div>}
-        {timing}
-        {(time || sub) && (
+        {(timing || time || sub) && (
           <div className="mt-[2px] flex min-w-0 items-center gap-1.5">
+            {timing}
             {time && <span className={TIME_CHIP}>{tour ? <TourDayTimeText entry={tourDayEntryOf(assignment)} tour={tour} mobile /> : time}</span>}
             {sub && <MarkdownText clamp className="min-w-0 font-geist text-[0.71875rem] text-m-muted">{sub}</MarkdownText>}
             {bookingLines[0]?.code && <BlurredCode interactive={false} className={ROW_CODE}>{bookingLines[0].code}</BlurredCode>}

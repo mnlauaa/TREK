@@ -279,8 +279,7 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
                 <Fragment key={row.key}>
                   <PlaceRow
                     timing={tl.timingPlan && row.assignment.place && !(planner.toursEnabled && planner.tours.some(tour => tour.place_id === row.assignment.place_id)) && !row.assignment.route_excluded ? <VisitTimingChips
-                      assignment={row.assignment} day={day} tripId={planner.tripId} plan={tl.timingPlan} editable={editing}
-                      onStay={draft => shell.openSheet('rtstay', { ...draft, fromItinerary: true })} /> : undefined}
+                      assignment={row.assignment} plan={tl.timingPlan} /> : undefined}
                     assignment={row.assignment}
                     tour={planner.toursEnabled ? planner.tours.find(tour => tour.place_id === row.assignment.place_id) : undefined}
                     fullPlace={tl.fullPlaceOf(row.assignment)}

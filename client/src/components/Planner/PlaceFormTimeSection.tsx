@@ -1,6 +1,7 @@
 import type { TourListItem } from '@trek/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useId, useMemo } from 'react';
+import { VisitStayField } from './timing/VisitStayField';
 
 import type { Assignment } from '../../types';
 import CustomTimePicker from '../shared/CustomTimePicker';
@@ -73,6 +74,13 @@ export function TimeSection({
           />
         </EditorField>
       </div>
+      {!tour && form.assignment_stay_minutes !== undefined && (
+        <VisitStayField
+          value={form.assignment_stay_minutes}
+          onChange={(v) => handleChange('assignment_stay_minutes', v)}
+          fixedEnd={!!form.end_time}
+        />
+      )}
       <TourEndHint
         start={form.place_time}
         end={form.end_time}
