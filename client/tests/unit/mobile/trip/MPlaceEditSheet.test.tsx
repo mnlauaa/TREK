@@ -759,3 +759,20 @@ describe('MPlaceEditSheet', () => {
     expect(vi.mocked(untouched.planner.handleSavePlace).mock.calls[0][0]).not.toHaveProperty('tags')
   })
 })
+
+it('keeps the stay draft local until Save and writes it with the selected visit', async () => {
+  const visit = { id: 101, day_id: 1, place_id: EXISTING.id, order_index: 0, stay_minutes: 60, place: EXISTING } as Assignment;
+  const { planner } = setup({ editingPlace: EXISTING, editingAssignmentId: 101, storedAssignments: { 1: [visit] } });
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } });
+  expect(planner.handleSavePlace).not.toHaveBeenCalled();
+  fireEvent.click(submit());
+  await waitFor(() => expect(planner.handleSavePlace).toHaveBeenCalledWith(expect.objectContaining({ stay_minutes: 90 })));
+});
+
+it('cancels a stay draft without saving it', () => {
+  const visit = { id: 101, day_id: 1, place_id: EXISTING.id, order_index: 0, stay_minutes: 60, place: EXISTING } as Assignment;
+  const { planner } = setup({ editingPlace: EXISTING, editingAssignmentId: 101, storedAssignments: { 1: [visit] } });
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '90' } });
+  fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+  expect(planner.handleSavePlace).not.toHaveBeenCalled();
+});

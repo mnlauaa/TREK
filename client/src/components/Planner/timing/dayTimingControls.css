@@ -1,0 +1,11 @@
+.day-timing-controls {
+  container-type: inline-size;
+}
+
+/* At the sidebar's minimum width, retain both controls instead of a clipped
+   single-letter label. The switch keeps its full accessible name and title. */
+@container (max-width: 190px) {
+  .day-timing-label {
+    display: none;
+  }
+}
