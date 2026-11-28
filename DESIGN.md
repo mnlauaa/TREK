@@ -16,3 +16,5 @@ Timing controls and scheduling remain in the shared itinerary model. The automat
 
 Day timing uses one shared compact row on desktop and mobile: Automatic timing label and switch, then a clock/time disclosure. The time is hidden when disabled. Preserve the time and switch at narrow widths; truncate the label with its full accessible name and title. The start editor expands below the row. Both targets retain a 44px minimum height.
 Below 190px of timing-row content width, hide the visible switch label instead of leaving a single clipped letter; its full accessible name and tooltip remain available.
+
+The v5.2 integration uses the canonical assignment_stay draft and stay_minutes payload, including zero, clearing to inherit, and the seven-day limit. Ordinary visit forms retain the slider and presets plus exact minute entry; tour forms keep the upstream duration editor.

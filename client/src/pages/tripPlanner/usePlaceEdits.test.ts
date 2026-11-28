@@ -541,7 +541,7 @@ describe('usePlaceEdits', () => {
 
 it('saves edit-form stay on the selected visit and never on the pool place', async () => {
   const { result } = renderEdits({ editingPlace: lake, editingAssignmentId: 101 });
-  await act(async () => { await result.current.handleSavePlace({ name: 'Lake', assignment_stay_minutes: '90' }) });
+  await act(async () => { await result.current.handleSavePlace({ name: 'Lake', stay_minutes: 90 }) });
   expect(actions.setAssignmentStay).toHaveBeenCalledWith(42, 10, 101, 90);
   expect(actions.updatePlace).toHaveBeenCalledWith(42, 1, { name: 'Lake' });
 });

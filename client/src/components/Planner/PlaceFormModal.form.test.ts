@@ -52,7 +52,7 @@ describe('placeEditForm', () => {
       transport_mode: 'walking',
       website: 'https://louvre.fr',
       assignment_notes: 'Day note',
-      assignment_stay_minutes: '60',
+      assignment_stay: '',
     });
   });
 
@@ -152,6 +152,19 @@ describe('placeFormPayload', () => {
     expect('assignment_notes' in placeFormPayload({ ...form, assignment_notes: '' }, [], { notes: null })).toBe(false);
   });
 
+  it('writes only changed visit durations and distinguishes zero from inheritance', () => {
+    const visit = { ...ASSIGNMENT, stay_minutes: 30 };
+    const visitForm = placeEditForm(PLACE, visit);
+    expect(visitForm.assignment_stay).toBe('30');
+    expect(placeFormPayload(visitForm, [], visit)).not.toHaveProperty('stay_minutes');
+    expect(placeFormPayload({ ...visitForm, assignment_stay: '45' }, [], visit).stay_minutes).toBe(45);
+    expect(placeFormPayload({ ...visitForm, assignment_stay: '10080' }, [], visit).stay_minutes).toBe(10_080);
+    expect(placeEditForm(PLACE, { ...visit, stay_minutes: 10_080 }).assignment_stay).toBe('10080');
+    expect(placeFormPayload({ ...visitForm, assignment_stay: '0' }, [], visit).stay_minutes).toBe(0);
+    expect(placeFormPayload({ ...visitForm, assignment_stay: '' }, [], visit).stay_minutes).toBeNull();
+    expect(placeFormPayload(visitForm, [], null)).not.toHaveProperty('stay_minutes');
+  });
+
   it("FE-PLANNER-PLFORMH-010: a shell's extras are built from the parsed coordinates", () => {
     const payload = placeFormPayload(form, [], null, (lat, lng) => ({ at: [lat, lng] }));
     expect(payload.at).toEqual([48.86, null]);
@@ -169,27 +182,5 @@ describe('placeFormPayload', () => {
     });
     // A dropped picture is the field's null, and it is saved as such.
     expect(placeFormPayload({ ...form, image_url: null }, [], null).image_url).toBeNull();
-  });
-});
-
-describe('visit stay draft payload', () => {
-  it('sends only a changed duration for the selected visit', () => {
-    const form = placeEditForm(PLACE, ASSIGNMENT);
-    expect(placeFormPayload(form, [], ASSIGNMENT)).not.toHaveProperty('assignment_stay_minutes');
-    expect(placeFormPayload({ ...form, assignment_stay_minutes: '90' }, [], ASSIGNMENT)).toHaveProperty(
-      'assignment_stay_minutes',
-      '90'
-    );
-    expect(placeFormPayload({ ...form, assignment_stay_minutes: '0' }, [], ASSIGNMENT)).toHaveProperty(
-      'assignment_stay_minutes',
-      '0'
-    );
-  });
-  it('does not send duration without visit context or while a fixed End controls it', () => {
-    const form = { ...placeEditForm(PLACE, ASSIGNMENT), assignment_stay_minutes: '90' };
-    expect(placeFormPayload(form, [], null)).not.toHaveProperty('assignment_stay_minutes');
-    expect(placeFormPayload({ ...form, end_time: '12:00' }, [], ASSIGNMENT)).not.toHaveProperty(
-      'assignment_stay_minutes'
-    );
   });
 });
