@@ -84,8 +84,8 @@ describe('PlTimeFields', () => {
   })
 
   it('keeps a saved long stay and reports exact seven-day edits', () => {
-    const { onChange } = setup({ stay: '2880' })
-    const stayInput = screen.getByRole('textbox', { name: 'roadtrip.stop.stayShort (roadtrip.limit.minutes)' })
+    const { onChange } = setup({ stay: '2880', endTime: '' })
+    const stayInput = screen.getByRole('textbox', { name: 'Stay (min)' })
     expect(stayInput).toHaveValue('2880')
     fireEvent.change(stayInput, { target: { value: '10080' } })
     expect(onChange).toHaveBeenCalledWith('assignment_stay', '10080')

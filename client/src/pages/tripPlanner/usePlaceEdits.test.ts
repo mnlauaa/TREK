@@ -43,6 +43,7 @@ function makeActions() {
     addPlace: vi.fn(async (): Promise<{ id: number } | null> => ({ id: 900 })),
     assignPlaceToDay: vi.fn(async () => ({ id: 555 })),
     refreshDays: vi.fn(async () => undefined),
+    setAssignmentStay: vi.fn(async () => undefined),
     setAssignmentTimes: vi.fn(async () => undefined),
     setAssignmentNotes: vi.fn(async () => undefined),
     setAssignmentEndDay: vi.fn(async () => undefined),
@@ -537,3 +538,10 @@ describe('usePlaceEdits', () => {
     }
   })
 })
+
+it('saves edit-form stay on the selected visit and never on the pool place', async () => {
+  const { result } = renderEdits({ editingPlace: lake, editingAssignmentId: 101 });
+  await act(async () => { await result.current.handleSavePlace({ name: 'Lake', stay_minutes: 90 }) });
+  expect(actions.setAssignmentStay).toHaveBeenCalledWith(42, 10, 101, 90);
+  expect(actions.updatePlace).toHaveBeenCalledWith(42, 1, { name: 'Lake' });
+});

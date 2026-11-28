@@ -1,3 +1,4 @@
+import { VisitStayField } from '../../../../components/Planner/timing/VisitStayField'
 import { useMemo } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Eyebrow, FIELD_CLS } from './PlSheetChrome'
@@ -62,7 +63,9 @@ export default function PlTimeFields({
           )}
         </div>
       </div>
-      {assignment && (
+      {assignment && !tour ? (
+        <VisitStayField assignment={assignment} value={stay} onChange={value => onChange('assignment_stay', value)} fixedEnd={!!endTime} />
+      ) : assignment && (
         <div className="mt-2">
           <Eyebrow className="mb-[5px] uppercase">{stayLabel}</Eyebrow>
           <VisitStayInput
