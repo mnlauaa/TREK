@@ -1,4 +1,4 @@
-import { assignmentSchema, daySchema } from '@trek/shared';
+import { assignmentSchema } from '@trek/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen } from '../../../../tests/helpers/render';
 import { resetAllStores } from '../../../../tests/helpers/store';
@@ -7,12 +7,6 @@ import { buildItineraryTiming } from './itineraryTimingModel';
 import { VisitTimingChips } from './VisitTimingChips';
 
 const timing = { enabled: true, start: '09:00', travel: [] };
-const day = daySchema.parse({
-  id: 1,
-  trip_id: 1,
-  day_number: 1,
-  timing,
-});
 const visit = assignmentSchema.parse({
   id: 2,
   day_id: 1,

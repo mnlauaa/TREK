@@ -25,7 +25,7 @@ export function VisitStayField({
   const stayLabel = `${t('roadtrip.stop.stayShort')} (${t('roadtrip.limit.minutes')})`;
   return (
     <div className="my-3 flex flex-col gap-2 text-content-secondary">
-      <label htmlFor={id} className="flex items-center justify-between gap-2 text-sm">
+      <label htmlFor={id} className="flex items-center justify-between gap-2 text-body">
         <span>{t('roadtrip.stop.stay')}</span>
         <span className="tabular-nums">{formatDurationShort(minutes * 60)}</span>
       </label>
@@ -58,18 +58,18 @@ export function VisitStayField({
             disabled={fixedEnd}
             aria-pressed={value !== '' && value !== undefined && Number(value) === minutes}
             onClick={() => onChange(String(minutes))}
-            className="min-h-11 cursor-pointer rounded-lg border border-edge px-3 text-xs hover:bg-surface-hover disabled:cursor-default disabled:opacity-50 aria-pressed:bg-surface-secondary"
+            className="min-h-11 cursor-pointer rounded-lg border border-edge px-3 text-caption hover:bg-surface-hover disabled:cursor-default disabled:opacity-50 aria-pressed:bg-surface-secondary"
           >
             {formatDurationShort(minutes * 60)}
           </button>
         ))}
       </div>
       <fieldset disabled={fixedEnd} className="min-w-0">
-        <legend className="mb-1 text-xs">{stayLabel}</legend>
+        <legend className="mb-1 text-caption">{stayLabel}</legend>
         <VisitStayInput assignment={assignment} value={value} onChange={onChange} label={stayLabel} className={INPUT} />
       </fieldset>
       {fixedEnd && (
-        <p id={`${id}-hint`} className="text-xs text-content-muted">
+        <p id={`${id}-hint`} className="text-caption text-content-muted">
           {t('timing.fixedEndHint')}
         </p>
       )}
