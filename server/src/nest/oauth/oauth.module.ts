@@ -8,6 +8,7 @@ import { createMcpAddonGate } from '../addons/mcp-addon-gate';
 import { AuditModule } from '../audit/audit.module';
 import { RateLimitModule } from '../common/rate-limit.module';
 import { SchedulingModule } from '../scheduling/scheduling.module';
+import { SessionsModule } from '../sessions/sessions.module';
 import { OauthApiController } from './oauth-api.controller';
 import { CimdClientResolver } from './oauth-cimd';
 import { OauthPublicController } from './oauth-public.controller';
@@ -57,15 +58,17 @@ import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
  * module availability (inventory §6 — `OauthTokensRepository` needs to be
  * importable from `AuthModule` too, Task 5's `revokeAllForUser`, the same
  * shape `McpTokensRepository`/`InviteTokensRepository` already use across
- * `nest/tokens`/`nest/auth`/`nest/oidc`) even though `OauthService` itself
- * never injects `UsersRepository` directly — OA16/OA31 read `users` columns
+ * `nest/tokens`/`nest/auth`/`nest/oidc`). OA16/OA31 read `users` columns
  * THROUGH `OauthTokensRepository`'s own join methods, not a separate
  * `Users` call (Task 1's ruling: "do not add users methods" for this join).
+ * Whether the session that consented to an authorization code still stands
+ * is the sessions domain's to answer (`SessionsService.findActive`).
  */
 @Module({
   imports: [
     RateLimitModule,
     AuditModule,
+    SessionsModule,
     AddonsModule,
     SchedulingModule,
     MikroOrmModule.forFeature([OauthClients, OauthTokens, OauthConsents, Users]),

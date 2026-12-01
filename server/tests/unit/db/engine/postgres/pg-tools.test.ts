@@ -77,6 +77,15 @@ describe('pg-tools', () => {
       PGUSER: 'u',
       PGCONNECT_TIMEOUT: '10',
     });
+    // A Unix socket: the host parameter wins over the URL's host, as in libpq, and an encoded host is decoded.
+    expect(pgConnectionEnv('postgresql://u@localhost/d?host=/var/run/postgresql&port=5433')).toMatchObject({
+      PGHOST: '/var/run/postgresql',
+      PGPORT: '5433',
+    });
+    expect(pgConnectionEnv('postgresql://u@%2Fvar%2Frun%2Fpostgresql/d')).toMatchObject({
+      PGHOST: '/var/run/postgresql',
+      PGPORT: '5432',
+    });
   });
 
   it('PGTOOLS-003: SSL is verified as the app pool verifies it, against the URL root certificate when it names one', () => {
@@ -86,6 +95,21 @@ describe('pg-tools', () => {
       PGSSLMODE: 'verify-full',
       PGSSLROOTCERT: '/ca/root.crt',
     });
+  });
+
+  it('PGTOOLS-023: the client certificate in sslcert and sslkey reaches the tools as PGSSLCERT and PGSSLKEY', () => {
+    const env = pgConnectionEnv(
+      'postgres://u@h/d?sslmode=verify-full&sslrootcert=%2Fcerts%2Fca.crt&sslcert=%2Fcerts%2Fclient.crt&sslkey=%2Fcerts%2Fclient.key',
+    );
+    expect(env).toMatchObject({
+      PGSSLMODE: 'verify-full',
+      PGSSLROOTCERT: '/certs/ca.crt',
+      PGSSLCERT: '/certs/client.crt',
+      PGSSLKEY: '/certs/client.key',
+    });
+    const plain = pgConnectionEnv('postgres://u@h/d?sslmode=require');
+    expect(plain.PGSSLCERT).toBeUndefined();
+    expect(plain.PGSSLKEY).toBeUndefined();
   });
 
   it('PGTOOLS-004: pg_dump writes a private custom-format dump beside the target and renames it into place', async () => {

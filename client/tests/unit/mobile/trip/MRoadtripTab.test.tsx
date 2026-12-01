@@ -146,9 +146,10 @@ function renderTab(p: TripPlanner = planner(), shell: MTripShellApi = buildShell
 
 /** Freezes the clock and hands back the stage's own date, whatever the runner's zone. */
 function freezeAt(hour: number, minute: number): string {
+  const date = '2026-05-02'
   vi.useFakeTimers()
-  vi.setSystemTime(new Date(2026, 4, 2, hour, minute))
-  return new Date().toISOString().slice(0, 10)
+  vi.setSystemTime(new Date(`${date}T00:00:00`).setHours(hour, minute))
+  return date
 }
 
 function today(date: string): Partial<TripPlanner> {

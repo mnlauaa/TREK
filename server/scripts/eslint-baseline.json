@@ -5,7 +5,7 @@
     "@typescript-eslint/no-require-imports": 18,
     "@typescript-eslint/no-unsafe-function-type": 1,
     "@typescript-eslint/no-unused-vars": 34,
-    "no-await-in-loop": 555,
+    "no-await-in-loop": 554,
     "no-console": 230,
     "no-empty": 6
   },
@@ -21,7 +21,7 @@
     "@typescript-eslint/no-require-imports": 25,
     "@typescript-eslint/no-unsafe-function-type": 7,
     "@typescript-eslint/no-unused-vars": 87,
-    "no-await-in-loop": 447,
+    "no-await-in-loop": 446,
     "no-console": 18,
     "no-empty": 2,
     "no-useless-escape": 1,

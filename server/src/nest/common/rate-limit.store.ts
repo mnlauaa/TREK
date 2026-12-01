@@ -15,6 +15,8 @@ export abstract class RateLimitStore {
    * answers 429), true otherwise.
    */
   abstract hit(bucket: string, key: string, max: number, windowMs: number, now: number): Promise<boolean>;
+  /** Give back one attempt `key` counted in the current window, for a request that turned out fine. */
+  abstract release(bucket: string, key: string, windowMs: number, now: number): Promise<void>;
   /** Clear one bucket, or every bucket. */
   abstract reset(bucket?: string): Promise<void>;
 }
@@ -43,6 +45,12 @@ export class InMemoryRateLimitStore extends RateLimitStore {
 
   hit(bucket: string, key: string, max: number, windowMs: number, now: number): Promise<boolean> {
     return Promise.resolve(this.count(bucket, key, max, windowMs, now));
+  }
+
+  release(bucket: string, key: string, windowMs: number, now: number): Promise<void> {
+    const record = this.buckets.get(bucket)?.get(key);
+    if (record && record.count > 0 && now - record.first < windowMs) record.count--;
+    return Promise.resolve();
   }
 
   reset(bucket?: string): Promise<void> {

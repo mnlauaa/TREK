@@ -13,6 +13,7 @@ import {
   joinBook,
   leaveBook,
   broadcastToUser,
+  closeSockets,
   getOnlineUserIds,
   joinRoom,
   registerSocket,
@@ -308,6 +309,34 @@ describe('RealtimeGateway heartbeat', () => {
     ws.isAlive = false;
     pong![1]();
     expect(ws.isAlive).toBe(true);
+  });
+
+  it('WSGW-023: the socket keeps the session its token was minted under, so it closes with that session only', async () => {
+    consumeWithMeta.mockReturnValue({ userId: 3, pv: 2, session: 'sess-a' });
+    const { ws: a } = await connect('/ws?token=x');
+    consumeWithMeta.mockReturnValue({ userId: 3, pv: 2, session: 'sess-b' });
+    const { ws: b } = await connect('/ws?token=y');
+    setServer({ clients: new Set([a, b]) } as never);
+
+    closeSockets(4001, 'Session ended', 3, 'sess-a');
+
+    expect(a.closedWith).toEqual([4001, 'Session ended']);
+    expect(b.closedWith).toBeNull();
+    setServer(null);
+  });
+
+  it('WSGW-024: a token minted under a session that was just closed opens no socket, one of another session does', async () => {
+    setServer({ clients: new Set() } as never);
+    closeSockets(4001, 'Session ended', 3, 'sess-ended');
+
+    consumeWithMeta.mockReturnValue({ userId: 3, pv: 2, session: 'sess-ended' });
+    const { ws: late } = await connect('/ws?token=late');
+    consumeWithMeta.mockReturnValue({ userId: 3, pv: 2, session: 'sess-live' });
+    const { ws: live } = await connect('/ws?token=live');
+
+    expect(late.closedWith).toEqual([4001, 'Invalid or expired token']);
+    expect(live.closedWith).toBeNull();
+    setServer(null);
   });
 });
 

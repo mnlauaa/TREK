@@ -341,25 +341,45 @@ describe('Reorder assignments', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('Move assignment', () => {
-  it('ASSIGN-008 — PUT /move transfers assignment to a different day', async () => {
+  it('ASSIGN-008 — moving a visit preserves its stay and fixed times after reloading the days', async () => {
     const { user } = await makeUser(orm);
-    const trip = await makeTrip(orm, user.id);
-    const day1 = await makeDay(orm, trip.id, { date: '2025-06-01' });
-    const day2 = await makeDay(orm, trip.id, { date: '2025-06-02' });
-    const place = await makePlace(orm, trip.id);
+    const { trip, day, place } = await setupAssignmentFixtures(user.id);
+    const destination = await makeDay(orm, trip.id, { day_number: 2, date: '2025-06-02' });
+    const cookie = authCookie(user.id);
+    const root = `/api/trips/${trip.id}`;
+    const created = await request(app)
+      .post(`${root}/days/${day.id}/assignments`)
+      .set('Cookie', cookie)
+      .send({ place_id: place.id })
+      .expect(201);
+    const id = created.body.assignment.id;
+    const visit = `${root}/assignments/${id}`;
+    await request(app).put(`${visit}/stay`).set('Cookie', cookie).send({ stay_minutes: 10_080 }).expect(200);
+    await request(app)
+      .put(`${visit}/time`)
+      .set('Cookie', cookie)
+      .send({ place_time: '09:30', end_time: '11:00' })
+      .expect(200);
 
-    const create = await request(app)
-      .post(`/api/trips/${trip.id}/days/${day1.id}/assignments`)
-      .set('Cookie', authCookie(user.id))
-      .send({ place_id: place.id });
-    const assignmentId = create.body.assignment.id;
-
-    const move = await request(app)
-      .put(`/api/trips/${trip.id}/assignments/${assignmentId}/move`)
-      .set('Cookie', authCookie(user.id))
-      .send({ new_day_id: day2.id, order_index: 0 });
-    expect(move.status).toBe(200);
-    expect(move.body.assignment.day_id).toBe(day2.id);
+    const moved = await request(app)
+      .put(`${visit}/move`)
+      .set('Cookie', cookie)
+      .send({ new_day_id: destination.id, order_index: 0 })
+      .expect(200);
+    const saved = {
+      id,
+      day_id: destination.id,
+      stay_minutes: 10_080,
+      assignment_time: '09:30',
+      assignment_end_time: '11:00',
+      times_explicit: true,
+    };
+    expect(moved.body.assignment).toMatchObject(saved);
+    const reloaded = await request(app).get(`${root}/days`).set('Cookie', cookie).expect(200);
+    expect(reloaded.body.days).toContainEqual(expect.objectContaining({ id: day.id, assignments: [] }));
+    expect(reloaded.body.days).toContainEqual(
+      expect.objectContaining({ id: destination.id, assignments: [expect.objectContaining(saved)] }),
+    );
   });
 });
 
