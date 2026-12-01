@@ -60,6 +60,8 @@ export interface PlaceSearchOptions {
    * search ends the billing session, and a pick clears the typed-ahead list too.
    */
   variant: 'dialog' | 'sheet';
+  /** What the field starts with, such as a map link shared to the app (#2582). */
+  initialQuery?: string;
   /** Where the trip is happening: autocomplete is biased to the box, the full search to its centre. */
   locationBias: LocationBiasBox | undefined;
   t: ReturnType<typeof useTranslation>['t'];
@@ -101,6 +103,7 @@ export function usePlaceSearch({
   onMapLink,
   onCoordinates,
   onResolvingChange,
+  initialQuery,
 }: PlaceSearchOptions) {
   const sheet = variant === 'sheet';
   // Place names in the language the user picked for them, the app's otherwise (#1799).
@@ -110,7 +113,7 @@ export function usePlaceSearch({
   // The same hint autocomplete gets, as a point instead of a box.
   const biasPoint = pointFromBox(locationBias);
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [results, setResults] = useState<MapsSearchRow[]>([]);
   /** What answered the last full search. Only a fallback: a merged list carries the source per place. */
   const [searchSource, setSearchSource] = useState('');
@@ -265,11 +268,12 @@ export function usePlaceSearch({
   const pickPlace = (place: MapsPlace, pick?: PlaceSearchPick) =>
     take(place, pick, sourceLabel(place, pick?.mode === 'search' ? searchSource : ''));
 
-  const runSearch = async (provider?: 'google') => {
+  const runSearch = async (provider?: 'google', text?: string) => {
     // The retry sends the query the list came from, not the field: the list
     // stays on screen while the field is edited or cleared, and the line under
-    // it promises the same query.
-    const trimmed = provider ? (searchMetaRef.current?.query ?? '') : query.trim();
+    // it promises the same query. A link shared into an open sheet is searched
+    // as given, before the field shows it.
+    const trimmed = provider ? (searchMetaRef.current?.query ?? '') : (text ?? query).trim();
     if (!trimmed) return;
     if (sheet) {
       setSuggestions([]);

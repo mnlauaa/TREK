@@ -11,6 +11,7 @@ const reservations: TranslationStrings = {
 
   'reservations.confirmed': 'Təsdiqlənib',
   'reservations.pending': 'Gözləyir',
+  'reservations.past': 'Keçmiş',
   'reservations.summary': '{confirmed} təsdiqlənib, {pending} gözləyir',
   'reservations.showFiles': 'Faylları göstər',
 
@@ -232,6 +233,7 @@ const reservations: TranslationStrings = {
   'reservations.costsLabel': 'Xərclər',
   'reservations.createExpense': 'Xərc yarat',
   'reservations.createExpenseHint': 'Rezervasiyanı yadda saxlayır, sonra Xərclər redaktorunu açır.',
+  'reservations.importedExpenseHint': 'Rezervasiyanı yadda saxladıqda Xərclərə əlavə olunur.',
   'reservations.linkedExpense': 'Əlaqəli xərc',
   'reservations.removeExpense': 'Xərci sil',
   'reservations.linkedExpenses': 'Əlaqəli xərclər',

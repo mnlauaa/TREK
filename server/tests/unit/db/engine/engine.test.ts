@@ -28,11 +28,24 @@ describe('resolveEngine', () => {
     expect(engine.ormOptions()).toEqual({
       driver: TrekPostgreSqlDriver,
       clientUrl: PG_URL,
+      host: 'db.example',
+      port: 5432,
       pool: { min: 0, max: 7 },
       driverOptions: {},
       // Puts pg_temp last on every new connection's search_path (session-search-path.ts).
       onCreateConnection: expect.any(Function),
     });
+  });
+
+  it('ENGINE-004: a Unix socket reaches the pool, as a host parameter or as a percent-encoded host', () => {
+    const viaParam = resolveEngine(
+      deriveDb({ TREK_DB_URL: 'postgresql://trek:s3cret@localhost/trek?host=/var/run/postgresql' }),
+    ).ormOptions();
+    expect(viaParam).toMatchObject({ host: '/var/run/postgresql', port: undefined });
+    const encoded = resolveEngine(
+      deriveDb({ TREK_DB_URL: 'postgresql://trek:s3cret@%2Fvar%2Frun%2Fpostgresql:5433/trek' }),
+    ).ormOptions();
+    expect(encoded).toMatchObject({ host: '/var/run/postgresql', port: 5433 });
   });
 
   it('ENGINE-003: describes a Postgres database without its password', () => {
@@ -79,6 +92,41 @@ describe('sslOptionFor', () => {
       expect(() => sslOptionFor(`${PG_URL}?sslrootcert=${encodeURIComponent(ca)}`)).toThrow(
         /sslrootcert without sslmode/,
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ENGINE-014: presents the client certificate in sslcert and sslkey (mutual TLS), both or neither, only when verifying', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'trek-mtls-'));
+    try {
+      const cert = path.join(dir, 'client.crt');
+      const key = path.join(dir, 'client.key');
+      writeFileSync(cert, '-----BEGIN CERTIFICATE-----\nclient\n-----END CERTIFICATE-----\n');
+      writeFileSync(key, '-----BEGIN PRIVATE KEY-----\nclient\n-----END PRIVATE KEY-----\n');
+      const pair = `sslcert=${encodeURIComponent(cert)}&sslkey=${encodeURIComponent(key)}`;
+      expect(sslOptionFor(`${PG_URL}?sslmode=verify-full&${pair}`)).toEqual({
+        rejectUnauthorized: true,
+        cert: readFileSync(cert, 'utf8'),
+        key: readFileSync(key, 'utf8'),
+      });
+      expect(() => sslOptionFor(`${PG_URL}?sslmode=verify-full&sslcert=${encodeURIComponent(cert)}`)).toThrow(
+        /only one of sslcert and sslkey/,
+      );
+      expect(() => sslOptionFor(`${PG_URL}?sslmode=verify-full&sslkey=${encodeURIComponent(key)}`)).toThrow(
+        /only one of sslcert and sslkey/,
+      );
+      expect(() => sslOptionFor(`${PG_URL}?sslmode=disable&${pair}`)).toThrow(
+        /sslcert and sslkey with sslmode=disable/,
+      );
+      expect(() => sslOptionFor(`${PG_URL}?${pair}`)).toThrow(/sslcert and sslkey without sslmode/);
+      const missing = encodeURIComponent(path.join(dir, 'no.key'));
+      expect(() =>
+        sslOptionFor(`${PG_URL}?sslmode=require&sslcert=${encodeURIComponent(cert)}&sslkey=${missing}`),
+      ).toThrow(/sslkey .* cannot be read/);
+      expect(() =>
+        sslOptionFor(`${PG_URL}?sslmode=require&sslcert=${missing}&sslkey=${encodeURIComponent(key)}`),
+      ).toThrow(/sslcert .* cannot be read/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

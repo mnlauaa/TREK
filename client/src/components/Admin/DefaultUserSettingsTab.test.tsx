@@ -1,7 +1,7 @@
 // FE-ADMIN-DUS-001 to FE-ADMIN-DUS-031
 import { render, screen, waitFor, within, fireEvent } from '../../../tests/helpers/render';
 import userEvent from '@testing-library/user-event';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../tests/helpers/msw/server';
 import { resetAllStores, seedStore } from '../../../tests/helpers/store';
 import { buildAdmin } from '../../../tests/helpers/factories';
@@ -176,6 +176,22 @@ describe('DefaultUserSettingsTab', () => {
     await waitFor(() => expect(hasResetLink('Temperature Unit')).toBe(false));
   });
 
+  it('keeps common currencies in the saved order and allows an empty list', async () => {
+    const user = userEvent.setup();
+    const { puts } = stubDefaults({ common_currencies: ['HKD', 'JPY'] });
+    render(<DefaultUserSettingsTab />);
+    const editor = within(await screen.findByTestId('common-currencies-editor'));
+
+    await user.click(editor.getByRole('button', { name: 'Move JPY up' }));
+    await waitFor(() => expect(puts).toEqual([{ common_currencies: ['JPY', 'HKD'] }]));
+    await waitFor(() => expect(editor.getByRole('button', { name: 'Move HKD up' })).toBeEnabled());
+    expect(editor.getByRole('button', { name: 'Move JPY up' })).toBeDisabled();
+
+    await user.click(editor.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(puts).toEqual([{ common_currencies: ['JPY', 'HKD'] }, { common_currencies: [] }]));
+    expect(editor.queryByRole('button', { name: 'Remove JPY' })).toBeNull();
+  });
+
   it('FE-ADMIN-DUS-008: the currency picker saves the chosen code and can be reset', async () => {
     const user = userEvent.setup();
     const { puts } = stubDefaults({ default_currency: 'USD' });
@@ -341,12 +357,43 @@ describe('DefaultUserSettingsTab', () => {
     expect(input).toHaveValue('pk.old');
     await user.clear(input);
     await user.type(input, 'pk.new');
-    fireEvent.blur(input);
+    // Leave the field for real: fireEvent.blur keeps the focus on it, so the reset click
+    // would blur it a second time and race that save against the reset request
+    await user.tab();
+    expect(input).not.toHaveFocus();
     await waitFor(() => expect(puts).toEqual([{ mapbox_access_token: 'pk.new' }]));
 
-    // Clicking the reset link also blurs the field again, so only the last PUT is checked
     await user.click(resetLink('Shared Mapbox token'));
-    await waitFor(() => expect(puts[puts.length - 1]).toEqual({ mapbox_access_token: null }));
+    await waitFor(() => expect(puts).toEqual([{ mapbox_access_token: 'pk.new' }, { mapbox_access_token: null }]));
+    await waitFor(() => expect(screen.getByPlaceholderText('pk.eyJ…')).toHaveValue(''));
+  });
+
+  it('FE-ADMIN-DUS-032: a reset clicked while the save of the field is still out is the one that stays', async () => {
+    const user = userEvent.setup();
+    const { state } = stubDefaults({ map_provider: 'mapbox-gl', mapbox_access_token: 'pk.old' });
+    // The save is the slower request: sent at once, the reset would overtake it.
+    const done: string[] = [];
+    server.use(
+      http.put('/api/admin/default-user-settings', async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>;
+        if (body.mapbox_access_token !== null) await delay(100);
+        if (body.mapbox_access_token === null) delete state.mapbox_access_token;
+        else state.mapbox_access_token = body.mapbox_access_token;
+        done.push(body.mapbox_access_token === null ? 'reset' : 'save');
+        return HttpResponse.json({ ...state });
+      }),
+    );
+    render(<DefaultUserSettingsTab />);
+    await screen.findByText('Shared Mapbox token');
+
+    const input = screen.getByPlaceholderText('pk.eyJ…');
+    await user.clear(input);
+    await user.type(input, 'pk.new');
+    // The click leaves the field, which saves it, and resets it right after.
+    await user.click(resetLink('Shared Mapbox token'));
+
+    await waitFor(() => expect(done).toEqual(['save', 'reset']));
+    expect(state.mapbox_access_token).toBeUndefined();
     await waitFor(() => expect(screen.getByPlaceholderText('pk.eyJ…')).toHaveValue(''));
   });
 
@@ -449,12 +496,14 @@ describe('DefaultUserSettingsTab', () => {
     expect(input).toHaveValue('ck.old');
     await user.clear(input);
     await user.type(input, 'ck.new');
-    fireEvent.blur(input);
+    // Leave the field for real: fireEvent.blur keeps the focus on it, so the reset click
+    // would blur it a second time and race that save against the reset request
+    await user.tab();
+    expect(input).not.toHaveFocus();
     await waitFor(() => expect(puts).toEqual([{ carto_api_key: 'ck.new' }]));
 
-    // Clicking the reset link also blurs the field again, so only the last PUT is checked
     await user.click(resetLink('Shared CARTO key'));
-    await waitFor(() => expect(puts[puts.length - 1]).toEqual({ carto_api_key: null }));
+    await waitFor(() => expect(puts).toEqual([{ carto_api_key: 'ck.new' }, { carto_api_key: null }]));
     await waitFor(() => expect(cartoInput()).toHaveValue(''));
   });
 

@@ -85,11 +85,7 @@ function setup(p: TripPlanner = planner(), shell: MTripShellApi = buildShell()) 
 function freezeAt(hour: number, minute: number): TripPlanner {
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 4, 2, hour, minute))
-  const date = new Date().toISOString().slice(0, 10)
-  return planner({
-    days: DAYS.map(d => (d.id === 2 ? { ...d, date } : d)) as unknown as Day[],
-    roadtripRoutes: routes({ days: [stage({ date })] }),
-  })
+  return planner()
 }
 
 beforeEach(() => { mocks.offline = false })

@@ -3,6 +3,7 @@ import { getClientIp } from '../audit/client-ip';
 import { CookieAuthGuard } from '../auth-core/cookie-auth.guard';
 import { CurrentUser } from '../auth-core/current-user.decorator';
 import { JwtAuthGuard } from '../auth-core/jwt-auth.guard';
+import { verifiedSessionClaims } from '../auth-core/jwt-verify';
 import { OptionalJwtGuard } from '../auth-core/optional-jwt.guard';
 import { DEMO_ACCOUNT_REFUSAL, refuseForDemoAccount } from '../common/demo-write';
 import { RateLimitService } from '../common/rate-limit.service';
@@ -27,6 +28,12 @@ import {
 import type { Request, Response } from 'express';
 
 const MIN = 60_000;
+
+/** The id of the cookie session a consent comes from, null for a token from before sessions were tracked. */
+function consentingSession(req: Request): string | null {
+  const jti = verifiedSessionClaims((req.cookies as Record<string, string> | undefined)?.trek_session)?.jti;
+  return typeof jti === 'string' ? jti : null;
+}
 
 /**
  * Authenticated OAuth management endpoints (the SPA's consent + client/session
@@ -135,6 +142,8 @@ export class OauthApiController {
       resource: validation.resource ?? null,
       codeChallenge: body.code_challenge,
       codeChallengeMethod: 'S256',
+      // The cookie session the guard has just verified: the code is good only while it stands.
+      sessionId: consentingSession(req),
     });
     if (!code) {
       throw new HttpException(
