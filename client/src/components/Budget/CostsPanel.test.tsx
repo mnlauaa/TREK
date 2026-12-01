@@ -2421,7 +2421,6 @@ describe('CostsPanel: a bill entered in the display currency (#2525)', () => {
   })
 
   it('FE-W5COSTS-086: the final budget names the bill by what was entered beside its booked figure', async () => {
-    const user = userEvent.setup()
     mount([hotel()], {
       balances: [
         { user_id: 1, username: 'alice', avatar_url: null, balance: 395.78 },
@@ -2436,15 +2435,14 @@ describe('CostsPanel: a bill entered in the display currency (#2525)', () => {
       ],
     })
 
-    const card = (await screen.findByRole('region', { name: 'Final budget' })) as HTMLElement
-    await user.click(await within(card).findByRole('button', { name: /You/ }))
-    expect(within(card).getAllByText('+$791.55')).toHaveLength(2)
-    expect(within(card).getByText('Aparthotel Silver')).toBeInTheDocument()
-    expect(within(card).getByText('$801.76')).toBeInTheDocument()
+    const card = within(await screen.findByRole('region', { name: 'Final budget' }))
+    await userEvent.setup().click(await card.findByRole('button', { name: /You/ }))
+    expect(await card.findByText('Aparthotel Silver')).toBeInTheDocument()
+    expect(card.getAllByText('+$791.55')).toHaveLength(2)
+    expect(card.getByText('$801.76')).toBeInTheDocument()
   })
 
   it('FE-W5COSTS-089: the final budget lists a bill that reads as typed without a second amount', async () => {
-    const user = userEvent.setup()
     mount([hotel({ exchange_rate: 1.1551 })], {
       balances: [
         { user_id: 1, username: 'alice', avatar_url: null, balance: 400.88 },
@@ -2459,10 +2457,11 @@ describe('CostsPanel: a bill entered in the display currency (#2525)', () => {
       ],
     })
 
-    const card = (await screen.findByRole('region', { name: 'Final budget' })) as HTMLElement
-    await user.click(await within(card).findByRole('button', { name: /You/ }))
-    expect(within(card).getAllByText('+$801.76')).toHaveLength(2)
-    expect(within(card).queryByText('$801.76')).toBeNull()
+    const card = within(await screen.findByRole('region', { name: 'Final budget' }))
+    await userEvent.setup().click(await card.findByRole('button', { name: /You/ }))
+    expect(await card.findByText('Aparthotel Silver')).toBeInTheDocument()
+    expect(card.getAllByText('+$801.76')).toHaveLength(2)
+    expect(card.queryByText('$801.76')).toBeNull()
   })
 
   it('FE-W5COSTS-083: an expense saved without a currency opens in the trip currency, not the display one', async () => {
