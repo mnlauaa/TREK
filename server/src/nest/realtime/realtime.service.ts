@@ -1,4 +1,11 @@
-import { broadcast, broadcastToUser, getOnlineUserIds } from './ws-state';
+import {
+  broadcast,
+  broadcastToUser,
+  closeSockets,
+  getOnlineUserIds,
+  recheckJourneyAccess,
+  recheckTripAccess,
+} from './ws-state';
 import { Injectable } from '@nestjs/common';
 import type { TrekWsPayload, TrekWsPluginEventName, TrekWsTripEventName, TrekWsUserEventName } from '@trek/shared';
 
@@ -118,5 +125,40 @@ export class RealtimeService {
    */
   getOnlineUserIds(): Set<number> {
     return getOnlineUserIds();
+  }
+
+  /**
+   * A socket is let into a trip room once and then trusted, so a write that
+   * ends somebody's access to a trip asks the sockets already in again, once
+   * it is committed and its own event went out: one user's sockets (a member
+   * removed) or everybody's (a trip deleted). Open books are asked again with
+   * it, since a book can be open through a trip's journal.
+   */
+  recheckTripAccess(scope: { tripId: number; userId?: number }): Promise<void> {
+    return recheckTripAccess(scope);
+  }
+
+  /** The same for the people looking at a book (#1973), one book or, without one, every open book. */
+  recheckJourneyAccess(journeyId?: number): Promise<void> {
+    return recheckJourneyAccess(journeyId);
+  }
+
+  /**
+   * Ends every socket of an account whose sessions ended or that was deleted.
+   * A socket outlives the session it was opened with, so a stolen one would
+   * otherwise keep hearing every room; a device whose session still holds
+   * connects again on its own.
+   */
+  closeUserSockets(userId: number, reason: string): void {
+    closeSockets(4001, reason, userId);
+  }
+
+  /**
+   * The same for one ended session: only the sockets opened under it, so the
+   * account's other devices stay connected. A socket whose session is not
+   * known is closed with it.
+   */
+  closeSessionSockets(userId: number, sessionId: string, reason: string): void {
+    closeSockets(4001, reason, userId, sessionId);
   }
 }

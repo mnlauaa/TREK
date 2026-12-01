@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import DawarichIcon from '../../../../components/shared/DawarichIcon'
 import {
-  Bookmark, ChevronRight, ExternalLink, Map as MapIcon, MapPinOff, Navigation, Paperclip,
+  ArrowLeftRight, Bookmark, ChevronRight, ExternalLink, Map as MapIcon, MapPinOff, Navigation, Paperclip,
   Pencil, Phone, Plus, Route, RouteOff, Sparkles, Trash2, Upload, X,
 } from 'lucide-react'
 import MSheet from '../../../components/MSheet'
@@ -26,7 +26,7 @@ import { filesForPlace } from '../../../../utils/placeFiles'
 import { navigationTargetLabel, getNavigationTargets, openNavigationTarget } from '../../../../components/Planner/placeNavigation'
 import { addressWithoutCoordinates } from '../../../../components/Planner/placeCoordinates'
 import { NavigationMenu } from '../../../../components/shared/NavigationMenu'
-import { getPlaceBookings } from '../../../../utils/dayMerge'
+import { getPlaceBookings, timedSlot } from '../../../../utils/dayMerge'
 import type { Assignment, Day, Reservation, TripMember } from '../../../../types'
 import PlacePhotoGallery from '../../../../components/Planner/PlacePhotoGallery'
 import { ActionCircle, Eyebrow, INNER_CLS } from './MTripSheetUi'
@@ -61,6 +61,9 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
     uploading, filesExpanded, setFilesExpanded, fileInputRef, handleUpload,
   } = usePlaceFileUpload(place && !isTourPlace ? place.id : null, fd => planner.tripActions.addFile(planner.tripId, fd), planner.toast)
   const [dayPickerOpen, setDayPickerOpen] = useState(false)
+  // A day of this place picked to move from (#2583): the day list then moves it there instead of adding it.
+  // Only the ids are kept, so a stop a collaborator moved or removed meanwhile is read as it is now.
+  const [movingIds, setMovingIds] = useState<{ placeId: number; assignmentId: number } | null>(null)
   const [participantPickerOpen, setParticipantPickerOpen] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
   const navBtnRef = useRef<HTMLButtonElement>(null)
@@ -70,6 +73,7 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
     planner.setSelectedPlaceId(null)
     setFilesExpanded(false)
     setDayPickerOpen(false)
+    setMovingIds(null)
     setParticipantPickerOpen(false)
     setColorPickerOpen(false)
   }
@@ -91,7 +95,20 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
     return rows
   }, [place, planner.days, planner.assignments])
 
+  const moving = movingIds && movingIds.placeId === place?.id
+    ? placeAssignments.find(r => r.assignment.id === movingIds.assignmentId) ?? null
+    : null
+  if (movingIds && !moving) setMovingIds(null)
+
   const unassignedDays = planner.days.filter(d => !placeAssignments.some(r => r.day.id === d.id))
+  const dayLabel = (d: Day) => d.title || t('planner.dayN', { n: (d.day_number ?? planner.days.indexOf(d) + 1) || '?' })
+  // Lands where its time belongs on the new day, as a move on the desktop does;
+  // without a time it goes to the end.
+  const moveToDay = ({ assignment, day }: { assignment: Assignment; day: Day }, toDayId: number) => {
+    const slot = timedSlot(planner.storedAssignments[String(toDayId)] || [], planner.tripAccommodations, assignment.place?.place_time) ?? undefined
+    planner.handleMoveToDay(assignment.id, day.id, toDayId, slot)
+      .catch((err: unknown) => planner.toast.error(err instanceof Error ? err.message : t('common.unknownError')))
+  }
 
   // Participants belong to the assignment in the selected day (desktop parity).
   const dayAssignments = planner.selectedDayId ? (planner.assignments[String(planner.selectedDayId)] || []) : []
@@ -220,8 +237,28 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
                     </span>
                   )}
                 </div>
+                {/* A tap on the address opens directions, as the navigation button does:
+                    on the road the address is what the eye lands on. */}
                 {place.address && (
-                  <div className="mt-[2px] font-geist text-[0.6875rem] leading-[1.4] text-m-muted"><bdi>{place.address}</bdi></div>
+                  <div
+                    className={`mt-[2px] font-geist text-[0.6875rem] leading-[1.4] text-m-muted${navTargets.length > 0 ? ' cursor-pointer underline decoration-dotted underline-offset-2' : ''}`}
+                    {...(navTargets.length > 0
+                      ? {
+                          role: 'button',
+                          tabIndex: 0,
+                          'aria-label': `${navTargets.length === 1 ? navigationTargetLabel(navTargets[0], t) : t('inspector.navigation')}: ${place.address}`,
+                          onClick: openDirections,
+                          onKeyDown: (e: KeyboardEvent) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              openDirections()
+                            }
+                          },
+                        }
+                      : {})}
+                  >
+                    <bdi>{place.address}</bdi>
+                  </div>
                 )}
                 {/* A typed address that never got coordinates: no marker, and the sheet says why (#2837). */}
                 {addressWithoutCoordinates(place) && (
@@ -328,7 +365,20 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
                   key={assignment.id}
                   className={`flex items-center gap-1 rounded-full py-1 ps-[10px] text-[0.75rem] font-semibold ${INNER_CLS} ${canEditDays ? 'pe-1' : 'pe-[10px]'}`}
                 >
-                  {day.title || t('planner.dayN', { n: (day.day_number ?? planner.days.indexOf(day) + 1) || '?' })}
+                  {canEditDays && unassignedDays.length > 0 ? (
+                    // The day itself moves the stop to another one, keeping its time
+                    // and notes, where removing and adding it again would lose them.
+                    <button
+                      type="button"
+                      onClick={() => { setDayPickerOpen(false); setMovingIds(moving?.assignment.id === assignment.id ? null : { placeId: place.id, assignmentId: assignment.id }) }}
+                      aria-label={t('mobileTrip.moveToDay')}
+                      aria-expanded={moving?.assignment.id === assignment.id}
+                      className="flex items-center gap-1"
+                    >
+                      {dayLabel(day)}
+                      <ArrowLeftRight size={10} strokeWidth={2.4} aria-hidden="true" className="text-m-muted" />
+                    </button>
+                  ) : dayLabel(day)}
                   {canEditDays && !isTourPlace && place.lat != null && place.lng != null && (
                     // In or out of that day's route (#2532); the icon says which it is.
                     <button
@@ -356,7 +406,7 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
               {canEditDays && unassignedDays.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setDayPickerOpen(v => !v)}
+                  onClick={() => { setMovingIds(null); setDayPickerOpen(v => !v) }}
                   aria-label={t('inspector.addToDay')}
                   aria-expanded={dayPickerOpen}
                   className="flex h-[26px] w-[26px] items-center justify-center rounded-full border-[1.5px] border-dashed border-[color:var(--m-faint)] text-m-muted"
@@ -365,18 +415,22 @@ export default function MPlaceSheet({ planner, shell }: MTripSheetsProps) {
                 </button>
               )}
             </div>
-            {dayPickerOpen && (
+            {(dayPickerOpen || moving) && (
               <div className="mt-[6px] max-h-[180px] overflow-y-auto rounded-[14px] border border-[color:var(--m-rowbr)] bg-[color:var(--m-sheetop)] p-[6px]">
+                {moving && <Eyebrow className="px-[10px] pb-1 pt-[6px] uppercase">{t('mobileTrip.moveToDay')}</Eyebrow>}
                 {unassignedDays.map(d => (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => { planner.handleAssignToDay(place.id, d.id); setDayPickerOpen(false) }}
+                    onClick={() => {
+                      if (moving) moveToDay(moving, d.id)
+                      else planner.handleAssignToDay(place.id, d.id)
+                      setDayPickerOpen(false)
+                      setMovingIds(null)
+                    }}
                     className="flex w-full items-center gap-2 rounded-[10px] px-[10px] py-[9px] text-start text-[0.78125rem] font-semibold"
                   >
-                    <span className="min-w-0 flex-1 truncate">
-                      {d.title || t('planner.dayN', { n: (d.day_number ?? planner.days.indexOf(d) + 1) || '?' })}
-                    </span>
+                    <span className="min-w-0 flex-1 truncate">{dayLabel(d)}</span>
                     {d.date && (
                       <span className="flex-none font-geist text-[0.65625rem] text-m-faint">
                         {new Date(`${d.date.slice(0, 10)}T00:00:00Z`).toLocaleDateString(planner.language, { day: 'numeric', month: 'short', timeZone: 'UTC' })}

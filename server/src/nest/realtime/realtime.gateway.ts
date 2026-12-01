@@ -11,13 +11,17 @@ import { toRowId } from '../common/row-id';
 import { TripAccessService } from '../trip-membership/trip-access.service';
 import { JOURNEY_ACCESS, type JourneyAccess } from './journey-access.types';
 import {
+  announceBookPeers,
   bookPeers,
   broadcastToBook,
   registerSocket,
+  roomAccessSlot,
   RoomRegistry,
   roomsSlot,
+  sessionClosed,
   socketIdOf,
   userOf,
+  type RoomAccess,
   type TrekWebSocket,
 } from './ws-state';
 import { InjectRepository } from '@mikro-orm/nestjs';
@@ -80,7 +84,16 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     // RealtimeGatewayModule also installs for the broadcast functions in
     // ws-state.ts; a hand-built gateway takes the installed one.
     private readonly rooms: RoomRegistry = roomsSlot.get(),
-  ) {}
+  ) {
+    // The checks a write that ends access asks again (RealtimeService.recheckTripAccess),
+    // the same ones a join runs below.
+    roomAccessSlot.install(this.access);
+  }
+
+  private readonly access: RoomAccess = {
+    trip: async (tripId, userId) => !!(await this.trips.findAccessible(tripId, userId)),
+    book: async (journeyId, userId) => !!(await this.journeys.canAccessJourney(journeyId, userId)),
+  };
 
   afterInit(server: WebSocketServer): void {
     this.heartbeat = setInterval(() => {
@@ -97,6 +110,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   onModuleDestroy(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
+    roomAccessSlot.release(this.access);
   }
 
   /**
@@ -154,8 +168,13 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
         return;
       }
 
+      if (consumed.session && sessionClosed(consumed.session)) {
+        socket.close(4001, 'Invalid or expired token');
+        return;
+      }
+
       socket.isAlive = true;
-      const sid = registerSocket(socket, user as User);
+      const sid = registerSocket(socket, user as User, consumed.session);
       // The version lets a client that stayed open across a deploy notice it
       // runs the previous build: a deploy restarts the server, so every open
       // client reconnects and reads this again.
@@ -194,10 +213,16 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     // so this guard is defence in depth, not the only fix. toRowId, not
     // Number(): '0x1' or '1e0' joined trip 1's room.
     const tripId = toRowId(message.tripId);
-    if (tripId === null || !(await this.trips.findAccessible(tripId, user.id))) {
+    if (tripId === null || !(await this.access.trip(tripId, user.id))) {
       return { type: 'error', message: 'Access denied' };
     }
     this.rooms.join(socket, tripId);
+    // Asked once more from inside the room: a removal that committed while the
+    // first answer was on its way asked the room before this socket was in it.
+    if (!(await this.access.trip(tripId, user.id))) {
+      this.rooms.leave(socket, tripId);
+      return { type: 'error', message: 'Access denied' };
+    }
     return { type: 'joined', tripId };
   }
 
@@ -218,11 +243,16 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     if (!user || !message?.journeyId) return undefined;
 
     const journeyId = toRowId(message.journeyId);
-    if (journeyId === null || !(await this.journeys.canAccessJourney(journeyId, user.id))) {
+    if (journeyId === null || !(await this.access.book(journeyId, user.id))) {
       return { type: 'error', message: 'Access denied' };
     }
 
     this.rooms.joinBook(socket, journeyId);
+    // Asked once more from inside the book, for the same reason as a trip join.
+    if (!(await this.access.book(journeyId, user.id))) {
+      this.rooms.leaveBook(socket, journeyId);
+      return { type: 'error', message: 'Access denied' };
+    }
     this.announcePeers(journeyId);
     return { type: 'book:joined', journeyId };
   }
@@ -287,7 +317,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
 
   /** The whole list, to everyone in the book including whoever just changed it. */
   private announcePeers(journeyId: number): void {
-    broadcastToBook(journeyId, { type: 'journey:book:peers', peers: bookPeers(journeyId) });
+    announceBookPeers(journeyId);
   }
 
   @SubscribeMessage('leave')
