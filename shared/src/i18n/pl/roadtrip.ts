@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Wizyta trwa godzinę, chyba że następny punkt ma ustaloną godzinę rozpoczęcia i znany jest czas dojazdu.',
+  'timing.autoStayTravel': 'Wyjście o {departure} · czas dojazdu do {place}: {travel}',
   'timing.enabled': 'Automatyczne godziny',
   'timing.help': 'Przyjazd i wyjazd wynikają z czasu pobytu i podróży.',
   'timing.fixedEndHint': 'Ustawienie końca określa długość pobytu. Pozostaw koniec pusty, aby edytować czas trwania.',

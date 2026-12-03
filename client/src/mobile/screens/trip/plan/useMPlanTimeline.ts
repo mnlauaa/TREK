@@ -252,8 +252,8 @@ export function useMPlanTimeline(planner: TripPlanner, forDayId?: number | null)
 
   const editAssignment = useCallback((assignment: Assignment) => {
     const full = planner.places.find(p => p.id === assignment.place_id)
-    if (full) planner.openPlaceEditor(full, assignment.id)
-  }, [planner])
+    if (full) planner.openPlaceEditor(full, assignment.id, timingPlan)
+  }, [planner, timingPlan])
 
   // ── Add bar ──
   // Both of these sit inside a day's toolbar, so the day is the context — the

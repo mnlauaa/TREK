@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'A látogatás egy óráig tart, kivéve, ha a következő megálló kezdési ideje rögzített és az utazási idő ismert.',
+  'timing.autoStayTravel': 'Indulás: {departure} · Úti cél: {place}, menetidő: {travel}',
   'timing.enabled': 'Automatikus időzítés',
   'timing.help': 'Az érkezést és indulást a tartózkodási és utazási idő határozza meg.',
   'timing.fixedEndHint':

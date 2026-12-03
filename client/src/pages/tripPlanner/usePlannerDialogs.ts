@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RoadtripStopType } from '@trek/shared'
+import type { TimingPlan } from '../../components/Planner/timing/ItineraryTiming'
 import { airtrailApi } from '../../api/client'
 import type { RoadtripStopDraft } from '../../components/Roadtrip/RoadtripStopPopup'
 import type { TransitPrefill } from '../../components/Planner/transitLeg'
@@ -26,7 +27,9 @@ export function usePlannerDialogs(options: PlannerDialogsOptions) {
   const [showPlaceForm, setShowPlaceForm] = useState<boolean>(false)
   const [editingPlace, setEditingPlace] = useState<Place | null>(null)
   const [prefillCoords, setPrefillCoords] = useState<{ lat: number; lng: number; name?: string; address?: string; website?: string; phone?: string; osm_id?: string; google_place_id?: string; stop_type?: RoadtripStopType | null; duration_minutes?: number; category?: string } | null>(null)
-  const [editingAssignmentId, setEditingAssignmentId] = useState<number | null>(null)
+  const [editingVisit, setEditingVisit] = useState<{ id: number | null; plan?: TimingPlan }>({ id: null })
+  const editingAssignmentId = editingVisit.id
+  const setEditingAssignmentId = useCallback((id: number | null, plan?: TimingPlan) => setEditingVisit({ id, plan }), [])
   // Day context of the open form. Set only by the day-scoped entry points (the
   // mobile day toolbar, a long-press on the mobile map); every other opener
   // clears it, so a place added from the pool still lands in the pool (#1998).
@@ -90,7 +93,7 @@ export function usePlannerDialogs(options: PlannerDialogsOptions) {
       setEditingPlace(null); setEditingAssignmentId(null); setPlaceFormDayId(null); setShowPlaceForm(true)
       setSearchParams(p => { p.delete('create'); return p }, { replace: true })
     }
-  }, [searchParams])
+  }, [searchParams, setEditingAssignmentId])
 
   const [showTripForm, setShowTripForm] = useState<boolean>(false)
   const [showMembersModal, setShowMembersModal] = useState<boolean>(false)
@@ -154,7 +157,7 @@ export function usePlannerDialogs(options: PlannerDialogsOptions) {
 
   return {
     showPlaceForm, setShowPlaceForm, editingPlace, setEditingPlace, prefillCoords, setPrefillCoords,
-    editingAssignmentId, setEditingAssignmentId, placeFormDayId, setPlaceFormDayId,
+    editingAssignmentId, setEditingAssignmentId, editingTimingPlan: editingVisit.plan, placeFormDayId, setPlaceFormDayId,
     placeFormPosition, setPlaceFormPosition, serviceStopForm, setServiceStopForm, serviceStopKind, setServiceStopKind,
     stopDraft, setStopDraft, stayRelease, setStayRelease, reservationModalDayId, setReservationModalDayId,
     showTripForm, setShowTripForm, showMembersModal, setShowMembersModal,

@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Peatus kestab ühe tunni, välja arvatud juhul, kui järgmise peatuse algusaeg on määratud ja sõiduaeg teada.',
+  'timing.autoStayTravel': 'Väljud kell {departure} · teekond sihtkohta {place} kestab {travel}',
   'timing.enabled': 'Automaatne ajastus',
   'timing.help': 'Saabumine ja lahkumine arvutatakse peatumis- ja sõiduaja järgi.',
   'timing.fixedEndHint': 'Lõpuaeg määrab peatumise kestuse. Kestuse muutmiseks jäta lõpuaeg tühjaks.',

@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Növbəti dayanacağın başlama vaxtı təyin edilibsə və yol müddəti məlumdursa, qalma müddəti ona uyğun hesablanır. Digər hallarda 1 saatdır.',
+  'timing.autoStayTravel': 'Çıxış: {departure} · {place} məkanına yol müddəti: {travel}',
   'timing.enabled': 'Avtomatik vaxt hesablaması',
   'timing.help': 'Gəliş və gediş qalma və yol vaxtına əsasən hesablanır.',
   'timing.fixedEndHint': 'Bitmə vaxtı qalma müddətini müəyyən edir. Müddəti dəyişmək üçün bitmə vaxtını boş saxlayın.',

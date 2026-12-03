@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Η επίσκεψη διαρκεί μία ώρα, εκτός αν η επόμενη στάση έχει καθορισμένη ώρα έναρξης και είναι γνωστή η διάρκεια της διαδρομής.',
+  'timing.autoStayTravel': 'Αναχώρηση στις {departure} · {travel} έως {place}',
   'timing.enabled': 'Αυτόματος υπολογισμός χρόνου',
   'timing.help': 'Η άφιξη και η αναχώρηση υπολογίζονται από τη διάρκεια παραμονής και μετακίνησης.',
   'timing.fixedEndHint': 'Η λήξη καθορίζει τη διάρκεια παραμονής. Αφήστε τη λήξη κενή για να αλλάξετε τη διάρκεια.',

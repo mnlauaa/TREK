@@ -44,6 +44,8 @@ describe('visit time range', () => {
   it('does not add warning rows for timing conflicts', () => {
     open({ ...visit, times_explicit: true, assignment_time: '08:15' });
     expect(screen.getByText('09:00–10:00')).toBeInTheDocument();
+    expect(screen.getByText('45 min late')).toBeVisible();
+    expect(screen.getByTitle('Arrives 45 min after the time you set')).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
   it('uses the selected 12-hour display', () => {
