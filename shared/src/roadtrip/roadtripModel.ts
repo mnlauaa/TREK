@@ -77,6 +77,8 @@ export function formatClock(minutes: number): string {
 }
 
 export interface ScheduleStop {
+  /** Only ordinary visits on the day itinerary can fill time before the next visit. */
+  visitStayMode?: 'auto' | 'fixed' | 'inherited';
   /** Transport timetables stay fixed even when the incoming visit is late. */
   timetable?: boolean;
   /**
@@ -153,6 +155,8 @@ export interface ScheduleEntry {
   departureDayOffset?: number;
   plannedArrival?: string | null;
   plannedDeparture?: string | null;
+  /** Minutes available before the next visit's fixed start, after its incoming travel. */
+  autoStayMinutes?: number;
 }
 
 export interface Schedule {
@@ -177,6 +181,7 @@ function resolveArrival(
   dayOffset: number,
   dated = false,
   reachable = false,
+  lateTolerance = 1,
 ): { arrival: number | null; lateBy: number | null } {
   if (anchor === null) return { arrival: cursor, lateBy: null };
 
@@ -188,7 +193,7 @@ function resolveArrival(
   const anchorAt = anchor + k * DAY_MINUTES;
   return {
     arrival: anchorAt,
-    lateBy: cursor > anchorAt + 1 ? Math.round(cursor - anchorAt) : null,
+    lateBy: cursor > anchorAt + lateTolerance ? Math.round(cursor - anchorAt) : null,
   };
 }
 
@@ -279,6 +284,7 @@ export function computeSchedule(
   // Counted the same way as the arrivals. Set with every arrival, and on its own for a
   // stop whose leave time is known before anything says when it is reached.
   const departures: (number | null)[] = new Array(stops.length).fill(null);
+  const autoStayMinutes: (number | undefined)[] = [];
   const anchored: boolean[] = new Array(stops.length).fill(false);
 
   let cursor: number | null = opts.notBefore ?? null;
@@ -290,7 +296,10 @@ export function computeSchedule(
   for (let i = 0; i < stops.length; i++) {
     const stop = stops[i]!;
     const anchor = parseClock(stop.anchor);
-    const resolved = resolveArrival(anchor, cursor, dayOffset, stop.dated, opts.reachable);
+    const previous = stops[i - 1];
+    const followsAutoStay =
+      autoStayMinutes[i - 1] !== undefined && previous?.visitStayMode === 'auto' && previous.departureAt === undefined;
+    const resolved = resolveArrival(anchor, cursor, dayOffset, stop.dated, opts.reachable, followsAutoStay ? 0 : 1);
     const { lateBy } = resolved;
     const arrival = opts.reachable && !stop.timetable && lateBy !== null ? cursor : resolved.arrival;
     if (lateBy !== null) warnings.push({ index: i, code: 'late', minutes: lateBy });
@@ -314,6 +323,12 @@ export function computeSchedule(
     arrivals[i]! = arrival;
     anchored[i]! = anchor !== null;
 
+    const leg = legSeconds[i];
+    const next = stops[i + 1];
+    const nextStart = stop.visitStayMode && next?.visitStayMode ? parseClock(next.anchor) : null;
+    if (nextStart !== null && leg !== undefined) {
+      autoStayMinutes[i] = Math.max(0, nextStart - Math.round(leg / 60) - arrival);
+    }
     let departure = arrival + (stop.dwellMinutes ?? 0);
     if (stop.departureAt !== undefined) {
       const left =
@@ -325,10 +340,11 @@ export function computeSchedule(
           : leaveAfter(arrival, stop.departureAt, setOut);
       departure = left.departure;
       if (left.missedBy !== null) warnings.push({ index: i, code: 'missedLeave', minutes: left.missedBy });
+    } else if (stop.visitStayMode === 'auto') {
+      departure = arrival + (autoStayMinutes[i] ?? stop.dwellMinutes ?? 0);
     }
     departures[i]! = departure;
 
-    const leg = legSeconds[i];
     cursor = leg === undefined ? null : departure + Math.round(leg / 60);
     setOut = leg === undefined ? null : departure;
   }
@@ -382,6 +398,7 @@ export function computeSchedule(
       departure: formatClock(left! + shift),
       anchored: anchored[i]!,
       dayOffset: offset,
+      ...(autoStayMinutes[i] === undefined ? {} : { autoStayMinutes: autoStayMinutes[i] }),
       ...(opts.reachable
         ? {
             departureDayOffset: Math.floor((left! + shift) / DAY_MINUTES),

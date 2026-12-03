@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Зупинка триває годину, якщо для наступного місця не задано час початку або невідома тривалість дороги.',
+  'timing.autoStayTravel': 'Вихід о {departure} · до {place} у дорозі {travel}',
   'timing.enabled': 'Автоматичний розрахунок часу',
   'timing.help': 'Прибуття та відправлення обчислюються за часом перебування й дороги.',
   'timing.fixedEndHint':
