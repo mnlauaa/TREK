@@ -396,8 +396,12 @@ describe('getSharedTripData', () => {
       { id: visit.id },
       { leg_transport_mode: 'cycling', incoming_leg_transport_mode: 'driving' },
     );
-    const read = () => svc.getSharedTripData(token);
-    const timed = (await read())!;
+    const read = async () => {
+      const data = await svc.getSharedTripData(token);
+      if (!data) throw new Error('Expected the seeded share token to return trip data');
+      return data;
+    };
+    const timed = await read();
     expect(timed.days[0]).toMatchObject({ default_transport_mode: 'walking', timing: { enabled: true } });
     expect(timed.assignments[day.id][0]).toMatchObject({
       leg_transport_mode: 'cycling',
@@ -409,7 +413,7 @@ describe('getSharedTripData', () => {
       { id: day.id },
       { timing_json: JSON.stringify({ enabled: false, start: '09:00', travel: [] }) },
     );
-    const untimed = (await read())!;
+    const untimed = await read();
     expect(untimed.days[0]).not.toHaveProperty('default_transport_mode');
     expect(untimed.assignments[day.id][0]).not.toHaveProperty('leg_transport_mode');
     expect(untimed.assignments[day.id][0]).not.toHaveProperty('incoming_leg_transport_mode');
