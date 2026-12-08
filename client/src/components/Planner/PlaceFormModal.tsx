@@ -44,6 +44,7 @@ import {
 } from '../shared/DialogShell'
 import { EditorField, GRID_2, INPUT, LABEL, PANEL } from '../shared/dialogParts'
 import { SoftPill, tintOf } from './planParts'
+import type { TimingPlan } from './timing/ItineraryTiming'
 import { TimeSection } from './PlaceFormTimeSection'
 import { HeaderPills } from './PlaceFormHeaderPills'
 import { PlaceRefreshPill } from './PlaceRefreshPill'
@@ -75,6 +76,7 @@ interface PlaceFormModalProps {
   categories: Category[]
   onCategoryCreated: (category: { name: string; color?: string; icon?: string }) => Promise<Category> | undefined
   assignmentId: number | null
+  timingPlan?: TimingPlan
   dayAssignments?: Assignment[]
   /** Mobile keeps the untouched single-column form; desktop adds the saved-place
    *  picker column when the Collections addon is enabled. Sourced from the trip
@@ -813,6 +815,7 @@ export default function PlaceFormModal(props: PlaceFormModalProps) {
             <div className={PANEL}>
               <TimeSection
                 form={form}
+                timingPlan={props.timingPlan}
                 handleChange={handleChange}
                 assignmentId={S.assignmentId}
                 dayAssignments={S.dayAssignments}

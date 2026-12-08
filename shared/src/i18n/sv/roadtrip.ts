@@ -1,9 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint': 'Besöket tar en timme om inte nästa stopp har en fast starttid och restiden dit är känd.',
+  'timing.autoStayTravel': 'Avresa {departure} · {travel} till {place}',
   'timing.enabled': 'Automatisk tidsplanering',
-  'timing.fixedStart': 'Fast starttid',
-  'timing.fixedEnd': 'Fast sluttid',
   'timing.help': 'Ankomst och avresa beräknas utifrån vistelse- och restid.',
   'timing.fixedEndHint': 'Sluttiden bestämmer vistelsens längd. Lämna sluttiden tom för att ändra längden.',
   'timing.travelMissing': 'Restid inte angiven',

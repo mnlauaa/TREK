@@ -129,9 +129,11 @@ const ROW_CODE = 'flex-none whitespace-nowrap font-geist text-[0.71875rem] text-
 
 // ── b3) Place row ────────────────────────────────────────────────────────────
 
-export function PlaceRow({ assignment, fullPlace, tour, linkedReservations, chrome, reorder, drag, onOpen, onEdit, onRemove, overrun, timing }: {
+export function PlaceRow({ assignment, stopNumber, fullPlace, tour, linkedReservations, chrome, reorder, drag, onOpen, onEdit, onRemove, overrun, timing }: {
   timing?: ReactNode
   assignment: Assignment
+  /** Its number on the map (#2584); none for a service stop. */
+  stopNumber?: number
   fullPlace: Place | undefined
   tour?: TourListItem
   /** TIME-02: the day's next timed item this tour runs into, or null. */
@@ -183,6 +185,7 @@ export function PlaceRow({ assignment, fullPlace, tour, linkedReservations, chro
       className={`flex cursor-pointer items-center gap-2.5 py-1.5 ${dragClass(drag)}`}
     >
       {!chrome.editing && (
+        <span className="relative flex-none">
         <AvatarRing className="shadow-[0_3px_8px_-3px_rgba(0,0,0,.4)]">
           {tour ? <TourDayRowIcon type={tour.tour_type} /> : <PlaceAvatar
             place={fullPlace ?? {
@@ -198,6 +201,8 @@ export function PlaceRow({ assignment, fullPlace, tour, linkedReservations, chro
             category={place?.category ? { color: place.category.color ?? undefined, icon: place.category.icon ?? undefined } : null}
           />}
         </AvatarRing>
+        {stopNumber != null && <span className="m-stop-num" aria-hidden="true">{stopNumber}</span>}
+        </span>
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
@@ -211,9 +216,9 @@ export function PlaceRow({ assignment, fullPlace, tour, linkedReservations, chro
           )}
         </div>
         {tour && <div className="mt-[2px]"><TourDayRowFacts tour={tour} assignmentId={assignment.id} mobile /></div>}
-        {timing}
-        {(time || sub) && (
+        {(timing || time || sub) && (
           <div className="mt-[2px] flex min-w-0 items-center gap-1.5">
+            {timing}
             {time && <span className={TIME_CHIP}>{tour ? <TourDayTimeText entry={tourDayEntryOf(assignment)} tour={tour} mobile /> : time}</span>}
             {sub && <MarkdownText clamp className="min-w-0 font-geist text-[0.71875rem] text-m-muted">{sub}</MarkdownText>}
             {bookingLines[0]?.code && <BlurredCode interactive={false} className={ROW_CODE}>{bookingLines[0].code}</BlurredCode>}
@@ -536,18 +541,19 @@ export function PlanScheduleRow({ item }: { item: PluginDayScheduleItem }) {
 
 // ── b4b) Accommodation bookend leg (hotel → first stop / last stop → hotel) ──
 
-export function HotelConnRow({ seg, name, placement }: {
+export function HotelConnRow({ seg, name, placement, onTap }: {
   seg: RouteSegment
   name: string
   placement: 'top' | 'bottom'
+  onTap?: (e: MouseEvent) => void
 }) {
   // Same line as the connectors between two stops, so a bookend leg routed with a
-  // plugin profile or set to walking reads the same as the rest of the day (#1281).
-  const travel = (
-    <div className="flex items-center gap-2 py-px text-[color:var(--m-conn)]">
-      <TravelLine seg={seg} />
-    </div>
-  )
+  // plugin profile or set to walking reads the same as the rest of the day (#1281),
+  // and taps the same way. Only the line is the button, the stay's name stays text.
+  const cls = 'flex w-full items-center gap-2 py-px text-[color:var(--m-conn)]'
+  const travel = onTap
+    ? <button type="button" onClick={onTap} className={`${cls} transition-transform active:scale-[.98]`}><TravelLine seg={seg} /></button>
+    : <div className={cls}><TravelLine seg={seg} /></div>
   const hotel = (
     <div className="flex items-center justify-center gap-[5px] whitespace-nowrap font-geist text-[0.59375rem] font-semibold text-m-muted">
       <BedDouble size={11} strokeWidth={2} className="flex-none" />

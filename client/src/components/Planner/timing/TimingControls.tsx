@@ -10,6 +10,7 @@ import CustomTimePicker from '../../shared/CustomTimePicker';
 import { fs } from '../../shared/DialogShell';
 import { NumericInput } from '../../shared/NumericInput';
 import { routeModeIcon } from '../routeModes';
+import './dayTimingControls.css';
 import type { TimingPlan } from './ItineraryTiming';
 import { defaultDayTiming } from './itineraryTimingModel';
 import { button, useTimingSave, validClock } from './useTimingSave';
@@ -21,42 +22,51 @@ export function DayTimingControls({ day, tripId, editable }: { day: Day; tripId:
   const [draft, setDraft] = useState<string | null>(null);
   const { busy, run } = useTimingSave();
   return (
-    <div className="space-y-1 px-3 py-2" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={timing.enabled}
-        disabled={!editable || busy || draft !== null}
-        onClick={() =>
-          void run(() => useTripStore.getState().setDayTiming(tripId, day.id, { ...timing, enabled: !timing.enabled }))
-        }
-        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-content-secondary focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-        style={fs(12)}
-      >
-        <span className="font-medium">{t('timing.enabled')}</span>
-        <span
-          aria-hidden="true"
-          className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${timing.enabled ? 'bg-accent' : 'bg-edge'}`}
-        >
-          <span
-            className={`h-5 w-5 rounded-full transition-transform ${timing.enabled ? 'translate-x-5 bg-accent-text rtl:-translate-x-5' : 'bg-surface'}`}
-          />
-        </span>
-      </button>
-      {draft === null ? (
+    <div className="day-timing-controls min-w-0 px-3 py-1" onClick={(e) => e.stopPropagation()}>
+      <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
-          disabled={!editable || busy || !timing.enabled}
-          aria-expanded={false}
-          className="inline-flex min-h-9 items-center gap-2 rounded-full border border-edge-faint px-3 font-geist font-medium text-content-secondary hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
-          style={fs(11.5)}
-          onClick={() => setDraft(timing.start)}
+          role="switch"
+          aria-checked={timing.enabled}
+          aria-label={t('timing.enabled')}
+          title={t('timing.enabled')}
+          disabled={!editable || busy || draft !== null}
+          onClick={() =>
+            void run(() =>
+              useTripStore.getState().setDayTiming(tripId, day.id, { ...timing, enabled: !timing.enabled })
+            )
+          }
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-content-secondary focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+          style={fs(12)}
         >
-          <Clock size={13} />
-          {t('roadtrip.window.start')} {formatClockTime(timing.start, is12h)}
-          <ChevronRight size={13} />
+          <span className="day-timing-label truncate font-medium">{t('timing.enabled')}</span>
+          <span
+            aria-hidden="true"
+            className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${timing.enabled ? 'bg-accent' : 'bg-edge'}`}
+          >
+            <span
+              className={`h-4 w-4 rounded-full transition-transform ${timing.enabled ? 'translate-x-4 bg-accent-text rtl:-translate-x-4' : 'bg-surface'}`}
+            />
+          </span>
         </button>
-      ) : (
+        {timing.enabled && (
+          <button
+            type="button"
+            disabled={!editable || busy}
+            aria-label={`${t('roadtrip.window.start')} ${formatClockTime(timing.start, is12h)}`}
+            title={t('roadtrip.window.start')}
+            aria-expanded={draft !== null}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1 font-geist font-medium tabular-nums text-content-secondary hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+            style={fs(11.5)}
+            onClick={() => setDraft(draft === null ? timing.start : null)}
+          >
+            <Clock size={13} />
+            {formatClockTime(timing.start, is12h)}
+            <ChevronRight size={13} />
+          </button>
+        )}
+      </div>
+      {draft !== null && (
         <div className="flex flex-wrap items-center gap-2 text-caption text-content-secondary">
           <p className="w-full text-content-muted">{t('timing.help')}</p>
           <span className="w-full">{t('roadtrip.window.start')}</span>

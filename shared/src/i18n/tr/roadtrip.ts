@@ -1,9 +1,10 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Sonraki durağın başlangıç saati sabitse ve yolculuk süresi biliniyorsa duraklama süresi buna göre hesaplanır. Diğer durumlarda bir saattir.',
+  'timing.autoStayTravel': 'Hareket saati {departure} · {place} için yolculuk süresi {travel}',
   'timing.enabled': 'Otomatik zamanlama',
-  'timing.fixedStart': 'Sabit başlangıç',
-  'timing.fixedEnd': 'Sabit bitiş',
   'timing.help': 'Varış ve ayrılış, kalış ve yolculuk sürelerine göre hesaplanır.',
   'timing.fixedEndHint': 'Bitiş saati kalış süresini belirler. Süreyi düzenlemek için bitişi boş bırakın.',
   'timing.travelMissing': 'Yolculuk süresi ayarlanmadı',

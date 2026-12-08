@@ -1,9 +1,10 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'A visita dura uma hora, salvo quando a próxima parada tem horário fixo e o tempo de deslocamento é conhecido.',
+  'timing.autoStayTravel': 'Saída às {departure} · {travel} até {place}',
   'timing.enabled': 'Horários automáticos',
-  'timing.fixedStart': 'Início fixo',
-  'timing.fixedEnd': 'Fim fixo',
   'timing.help': 'A chegada e a saída seguem os tempos de permanência e deslocamento.',
   'timing.fixedEndHint': 'Definir o fim determina a permanência. Deixe o fim vazio para editar a duração.',
   'timing.travelMissing': 'Tempo de deslocamento não definido',

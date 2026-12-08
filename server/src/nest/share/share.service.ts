@@ -40,6 +40,7 @@ import {
 import { travelOnly, withoutImages } from './share-view.helpers';
 import { InjectRepository } from '@mikro-orm/nestjs';
 import { Injectable } from '@nestjs/common';
+import type { DayTiming } from '@trek/shared';
 
 import crypto from 'crypto';
 
@@ -364,15 +365,21 @@ export class ShareService {
     };
 
     // Itinerary — days with assignments/notes, and the place pool
-    let days: PublicDay[] = [];
+    let days: (PublicDay & { timing?: DayTiming })[] = [];
     let assignments: Record<number, any[]> = {};
     let dayNotes: Record<number, PublicDayNote[]> = {};
     let places: any[] = [];
     if (permissions.share_map) {
-      days = (await this.days.listByTrip(tripId)).map((day) => ({
-        ...publicDay(day),
-        ...(!permissions.share_travel_only && { timing: withDayTiming(day).timing }),
-      }));
+      days = (await this.days.listByTrip(tripId)).map((day) => {
+        if (permissions.share_travel_only) return publicDay(day);
+        const { timing } = withDayTiming(day);
+        return {
+          ...publicDay(day),
+          timing,
+          ...(timing.enabled && day.default_transport_mode && { default_transport_mode: day.default_transport_mode }),
+        };
+      });
+      const timedDays = new Set(days.filter((day) => day.timing?.enabled).map((day) => day.id));
       const dayIds = days.map((d) => d.id);
 
       if (dayIds.length > 0) {
@@ -391,6 +398,10 @@ export class ShareService {
             assignment_end_time: a.assignment_end_time ?? null,
             stay_minutes: a.stay_minutes ?? null,
             times_explicit: a.times_explicit === 1,
+            ...(timedDays.has(a.day_id) && {
+              leg_transport_mode: a.leg_transport_mode,
+              incoming_leg_transport_mode: a.incoming_leg_transport_mode,
+            }),
             day_id: a.day_id,
             order_index: a.order_index,
             notes: a.notes,

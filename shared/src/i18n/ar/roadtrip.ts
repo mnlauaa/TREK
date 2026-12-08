@@ -1,9 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint': 'مدة الزيارة ساعة واحدة، إلا إذا كان موعد بدء الزيارة التالية محددًا وكانت مدة الطريق معروفة.',
+  'timing.autoStayTravel': 'المغادرة في {departure} · مدة الطريق إلى {place} هي {travel}',
   'timing.enabled': 'حساب الأوقات تلقائيًا',
-  'timing.fixedStart': 'بداية محددة',
-  'timing.fixedEnd': 'نهاية محددة',
   'timing.help': 'يُحسب الوصول والمغادرة حسب مدة الإقامة والتنقل.',
   'timing.fixedEndHint': 'تحديد النهاية يحدد مدة الإقامة. اترك النهاية فارغة لتعديل المدة.',
   'timing.travelMissing': 'وقت التنقل غير محدد',

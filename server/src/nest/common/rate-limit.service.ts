@@ -18,6 +18,15 @@ export class RateLimitService {
     return this.store.hit(bucket, key, max, windowMs, now);
   }
 
+  /**
+   * Give back an attempt `check` counted, for a route that only holds the
+   * requests it refuses against the limit. Counting at the door and giving back
+   * afterwards keeps concurrent requests capped while they are still running.
+   */
+  release(bucket: string, key: string, windowMs: number, now: number): Promise<void> {
+    return this.store.release(bucket, key, windowMs, now);
+  }
+
   /** Test helper: clear a bucket (mirrors the legacy exported maps used for resets). */
   reset(bucket?: string): Promise<void> {
     return this.store.reset(bucket);

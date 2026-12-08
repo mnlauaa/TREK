@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import { normalizePlaceWebsite, type RoadtripStopType } from '@trek/shared'
 import { projectOntoRoute, sliceAtMeters, type LatLng } from '../../components/Roadtrip/corridor'
+import type { TimingPlan } from '../../components/Planner/timing/ItineraryTiming'
 import { roadtripInsertion } from '../../components/Roadtrip/dayWindow'
 import type { ServiceStopMode } from '../../components/Roadtrip/manualStop'
 import { isServiceStopType } from '../../components/Roadtrip/roadtripModel'
@@ -285,7 +286,7 @@ export function usePlaceFormOpeners(options: PlaceFormOpenersOptions) {
   // Times live per day-assignment, so when no day is in context resolve the
   // place's lone assignment to hydrate & persist its times; with 0 or 2+
   // assignments the time is ambiguous and the modal hides the fields (#1247).
-  const openPlaceEditor = useCallback((place: Place, preferredAssignmentId: number | null = null) => {
+  const openPlaceEditor = useCallback((place: Place, preferredAssignmentId: number | null = null, timingPlan?: TimingPlan) => {
     if (isMobile && isTourPlace(place.id)) {
       handlePlaceClick(place.id, preferredAssignmentId)
       return
@@ -313,7 +314,7 @@ export function usePlaceFormOpeners(options: PlaceFormOpenersOptions) {
       }
     }
     setEditingPlace(place)
-    setEditingAssignmentId(preferredAssignmentId ?? resolvePoolAssignmentId(assignments, place.id))
+    setEditingAssignmentId(preferredAssignmentId ?? resolvePoolAssignmentId(assignments, place.id), timingPlan)
     setPlaceFormDayId(null)
     setServiceStopForm(false)
     setShowPlaceForm(true)

@@ -103,8 +103,9 @@ describe('AdminUsersTab', () => {
   });
 
   it('FE-ADMUSR-006b: the column shows the last activity, not only the last sign-in', () => {
+    const lastActive = new Date('2025-06-09T18:00:00').toISOString();
     renderTab({
-      users: [buildAdminUser({ id: 5, username: 'busy', last_login: '2025-06-01T10:30:00.000Z', last_active: '2025-06-09T18:00:00.000Z' })],
+      users: [buildAdminUser({ id: 5, username: 'busy', last_login: '2025-06-01T10:30:00.000Z', last_active: lastActive })],
     });
 
     expect(screen.getByRole('columnheader', { name: 'Last Active' })).toBeInTheDocument();

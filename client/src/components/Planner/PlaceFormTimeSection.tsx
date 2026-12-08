@@ -1,6 +1,8 @@
 import type { TourListItem } from '@trek/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useId, useMemo } from 'react';
+import type { TimingPlan } from './timing/ItineraryTiming';
+import { VisitStayField } from './timing/VisitStayField';
 
 import type { Assignment } from '../../types';
 import CustomTimePicker from '../shared/CustomTimePicker';
@@ -16,6 +18,7 @@ const WARNING_BANNER = 'flex items-start gap-1.5 rounded-[10px] bg-warning-soft 
 
 interface TimeSectionProps {
   form: PlaceFormData;
+  timingPlan?: TimingPlan;
   handleChange: (field: string, value: string) => void;
   assignmentId: number | null;
   dayAssignments: Assignment[];
@@ -31,6 +34,7 @@ interface TimeSectionProps {
 /** The place form's start and end time, with the warnings about them and a tour's worked-out end. */
 export function TimeSection({
   form,
+  timingPlan,
   handleChange,
   assignmentId,
   dayAssignments,
@@ -76,16 +80,28 @@ export function TimeSection({
           />
         </EditorField>
       </div>
-      {assignment && (
-        <EditorField label={stayLabel}>
-          <VisitStayInput
-            assignment={assignment}
-            label={stayLabel}
-            value={form.assignment_stay}
-            onChange={(value) => handleChange('assignment_stay', value)}
-            className={INPUT}
-          />
-        </EditorField>
+      {assignment && !tour ? (
+        <VisitStayField
+          assignment={assignment}
+          plan={timingPlan}
+          start={form.place_time}
+          roadtrip={endIsLeave}
+          value={form.assignment_stay}
+          onChange={(value) => handleChange('assignment_stay', value)}
+          end={form.end_time}
+        />
+      ) : (
+        assignment && (
+          <EditorField label={stayLabel}>
+            <VisitStayInput
+              assignment={assignment}
+              label={stayLabel}
+              value={form.assignment_stay}
+              onChange={(value) => handleChange('assignment_stay', value)}
+              className={INPUT}
+            />
+          </EditorField>
+        )
       )}
       <TourEndHint start={form.place_time} end={form.end_time} assignment={assignment} tour={tour} />
       {hasTimeError && (

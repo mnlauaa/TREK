@@ -1,6 +1,9 @@
 package com.liketrek.trek;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -11,11 +14,13 @@ import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 import com.liketrek.trek.screen.TrekKeyCommands;
 import com.liketrek.trek.tiles.TrekTileStore;
 import com.liketrek.trek.widget.TrekWidgetUpdater;
@@ -25,6 +30,9 @@ public class MainActivity extends BridgeActivity {
 
     /** The share sheet (share/ShareActivity.kt) left an item for the import. */
     public static final String ACTION_SHARE_HANDOFF = "com.liketrek.trek.SHARE_HANDOFF";
+
+    /** The page colour of the address screen (native-shell/shell.css --page). */
+    private static final int SHELL_PAGE = 0xFFFFFAF5;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,6 +65,33 @@ public class MainActivity extends BridgeActivity {
         // and Chrome honours that, but the WebView draws the stretch on its root
         // scroller natively. It scales the whole view, top bar and bottom dock included.
         bridge.getWebView().setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // The address screen, and the step from it to the server just picked:
+        // the warm ground of the first screens behind everything, so the
+        // restart and the page's first frames do not flash white. The window's
+        // colour is also what an older WebView shows under the status bar,
+        // where it lays the page out between the bars (native/appBoot.ts).
+        if (!onServer || restarting) {
+            Drawable windowBackground = getWindow().getDecorView().getBackground();
+            // A new drawable: setBackgroundColor would recolour the theme's own one,
+            // and the restore below would hand the window the warm ground back.
+            getWindow().getDecorView().setBackground(new ColorDrawable(SHELL_PAGE));
+            bridge.getWebView().setBackgroundColor(SHELL_PAGE);
+            // Once the server's page is up, the window is the one a normal launch
+            // has, so the status bar of an older WebView follows the system again.
+            if (onServer) {
+                bridge.addWebViewListener(new WebViewListener() {
+                    private boolean restored;
+
+                    @Override
+                    public void onPageLoaded(WebView webView) {
+                        if (restored) return;
+                        restored = true;
+                        getWindow().getDecorView().setBackground(windowBackground);
+                        webView.setBackgroundColor(Color.WHITE);
+                    }
+                });
+            }
+        }
         // Set before any WebView callback can run: they are posted to this thread.
         if (onServer) {
             bridge.setWebViewClient(

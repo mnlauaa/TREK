@@ -52,7 +52,7 @@ export function VisitTiming({
       dayId: assignment.day_id,
       placeId: assignment.place_id,
       name: assignment.place.name,
-      minutes: visitStay(assignment),
+      minutes: stay ?? visitStay(assignment),
       arrival: entry?.arrival,
       departure: entry?.departure,
     };
@@ -120,7 +120,7 @@ export function VisitTiming({
       )}
       {warnings.map((warning, i) => (
         <p key={i} role="status" className="text-warning">
-          {t(`roadtrip.warn.${warning.code}`, { minutes: warning.minutes ?? 0 })}
+          {t(`roadtrip.warn.${warning.code}`, { count: warning.minutes ?? 0 })}
         </p>
       ))}
       {bookings.map((booking) => (
@@ -169,11 +169,7 @@ function visitReading(
   const departure = absolute(entry?.departure, entry?.departureDayOffset ?? entry?.dayOffset);
   const conflicts = appointmentConflicts(bookings, arrival, departure, date);
   const warnings = plan?.schedule.warnings.filter((w) => w.index === index && w.code !== 'overnight') ?? [];
-  const stay = times.end
-    ? arrival !== null && departure !== null
-      ? departure - arrival
-      : null
-    : visitStay(assignment);
+  const stay = arrival !== null && departure !== null ? departure - arrival : times.end ? null : visitStay(assignment);
   return { entry, conflicts, warnings, stay };
 }
 

@@ -53,6 +53,7 @@ import { DEMO_EMAIL_PRIMARY, DEMO_PASS, isDemoEmail } from '../common/demo';
 import { avatarUrl } from '../common/avatarUrl';
 import { TripMembershipService } from '../trip-membership/trip-membership.service';
 import { WebauthnConfigService } from './webauthn-config.service';
+import { resetThrottledPerEmail } from './password-reset-throttle';
 import { setAuthCookie, clearAuthCookie } from '../common/cookie';
 import { MailerService } from '../notifications/mailer/mailer.service';
 import { AllowedFileTypesService } from '../files/allowed-file-types.service';
@@ -118,19 +119,6 @@ export interface PasswordResetRequestOutcome {
   userEmail: string | null;
   reason: 'issued' | 'no_user' | 'oidc_only' | 'throttled_per_email' | 'password_login_disabled';
 }
-
-// Per-email throttle (defence-in-depth on top of the per-IP limiter).
-// Module-scoped + import-time interval on purpose (legacy parity, shared
-// between bridge and container instances — atlas-geo interval precedent).
-const perEmailResetAttempts = new Map<string, { count: number; first: number }>();
-const PASSWORD_RESET_PER_EMAIL_WINDOW_MS = 15 * 60 * 1000;
-const PASSWORD_RESET_PER_EMAIL_MAX = 3;
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, record] of perEmailResetAttempts) {
-    if (now - record.first >= PASSWORD_RESET_PER_EMAIL_WINDOW_MS) perEmailResetAttempts.delete(key);
-  }
-}, 5 * 60 * 1000).unref?.();
 
 export interface ResetPasswordOutcome {
   status?: number;
@@ -209,6 +197,7 @@ export class AuthService {
   // Reset-email delivery (canonical app URL, never request headers)
   getAppUrl() { return getAppUrl(); }
   sendPasswordResetEmail(email: string, url: string, userId: number | null) { return this.mailer.sendPasswordResetEmail(email, url, userId); }
+  retirePasswordResetLinks(userId: number) { return this.passwordResetTokens.consumeAllLiveForUser(userId); }
 
   // -------------------------------------------------------------------------
   // Toggles + tokens
@@ -651,9 +640,8 @@ export class AuthService {
 
     await this.uow.transactional(async () => {
       await this.usersRepo.setPassword(userId, hash, newPv);
-      // A password change ends every session (the pv bump covers the tokens from
-      // before sessions were tracked) and prunes the MCP static token and OAuth
-      // bearer-token stores to match, the same set the password reset revokes.
+      // Ends every session, reset link, MCP and OAuth token, the same set the password reset revokes.
+      await this.retirePasswordResetLinks(userId);
       await this.mcpTokens.deleteAllForUser(userId);
       try { await this.oauthTokens.revokeAllForUser(userId); } catch { /* no oauth_tokens in very old installs */ }
       // Push devices keep receiving notifications without any session, so they
@@ -951,16 +939,8 @@ export class AuthService {
 
     // Per-email throttle. We check this BEFORE the DB lookup so the timing
     // is identical regardless of whether the account exists.
-    const throttleKey = email || '__noemail__';
-    const now = Date.now();
-    const record = perEmailResetAttempts.get(throttleKey);
-    if (record && record.count >= PASSWORD_RESET_PER_EMAIL_MAX && now - record.first < PASSWORD_RESET_PER_EMAIL_WINDOW_MS) {
+    if (resetThrottledPerEmail(email || '__noemail__', Date.now())) {
       return { tokenForDelivery: null, userId: null, userEmail: null, reason: 'throttled_per_email' };
-    }
-    if (!record || now - record.first >= PASSWORD_RESET_PER_EMAIL_WINDOW_MS) {
-      perEmailResetAttempts.set(throttleKey, { count: 1, first: now });
-    } else {
-      record.count++;
     }
 
     if (!looksLikeEmail) {
@@ -987,11 +967,22 @@ export class AuthService {
     const token_hash = hashResetToken(raw);
     const expires_at = dbNow(new Date(Date.now() + PASSWORD_RESET_TTL_MS));
     // Invalidate any prior unconsumed tokens for this user and issue the new one
-    // together, so there is always exactly one live reset link in flight.
-    await this.uow.transactional(async () => {
+    // together, so there is always exactly one live reset link in flight. The
+    // address is read again here: one changed since the lookup gets no link.
+    const issued = await this.uow.transactional(async () => {
+      const current = await this.usersRepo.getEmail(user.id);
+      if (current === null || current.toLowerCase() !== user.email.toLowerCase()) return false;
       await this.passwordResetTokens.consumeAllLiveForUser(user.id);
-      await this.passwordResetTokens.insertToken({ user_id: user.id, token_hash, expires_at, created_ip: createdIp });
+      await this.passwordResetTokens.insertToken({
+        user_id: user.id,
+        token_hash,
+        expires_at,
+        created_ip: createdIp,
+        email: user.email,
+      });
+      return true;
     });
+    if (!issued) return { tokenForDelivery: null, userId: null, userEmail: null, reason: 'no_user' };
 
     return { tokenForDelivery: raw, userId: user.id, userEmail: user.email, reason: 'issued' };
   }
@@ -1028,6 +1019,10 @@ export class AuthService {
     const user = await this.usersRepo.findResetTarget(row.user_id);
 
     if (!user) throw new DomainError(400, 'Invalid or expired reset link');
+    // A link mailed to an address the account no longer has is dead.
+    if (row.email !== null && row.email.toLowerCase() !== user.email.toLowerCase()) {
+      throw new DomainError(400, 'Invalid or expired reset link');
+    }
 
     // MFA gate. If enabled, require a valid TOTP or backup code.
     const mfaOn = user.mfa_enabled === 1;

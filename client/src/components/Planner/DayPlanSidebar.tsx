@@ -71,7 +71,7 @@ import { findTodayDayId } from './today'
 import { markdownLinkComponents } from '../shared/markdownLink'
 import { RouteConnector, HotelRouteConnector } from './DayPlanSidebarRouteConnector'
 import { resolveLegMode } from './legMode'
-import { useLegModeActions } from './useLegModeActions'
+import { transitOnlyMenuItems, useLegModeActions } from './useLegModeActions'
 import { dayExportStops, fillAroundLocked } from './dayRoute'
 import { projectDayItinerary, projectedById, type TourStageStops } from '../Map/dayTourProjection'
 import type { DayRoutePoint } from '../Map/dayRoutePlan'
@@ -106,6 +106,7 @@ export interface DayPlanSidebarProps {
   categories: Category[]
   assignments: AssignmentsMap
   selectedDayId: number | null
+  openSelectedDayDetail?: boolean
   selectedPlaceId: number | null
   selectedAssignmentId: number | null
   onSelectDay: (dayId: number | null, skipFit?: boolean) => void
@@ -135,7 +136,7 @@ export interface DayPlanSidebarProps {
    */
   onMoveToDay?: (assignmentId: number, fromDayId: number, toDayId: number, position?: number) => Promise<void>
   onRemoveAssignment: (dayId: number, assignmentId: number) => void
-  onEditPlace: (place: Place, assignmentId?: number) => void
+  onEditPlace: (place: Place, assignmentId?: number, timingPlan?: ReturnType<typeof dayTimingPlan>) => void
   onDeletePlace: (placeId: number) => void
   reservations?: Reservation[]
   visibleConnectionIds?: number[]
@@ -1385,6 +1386,23 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
     } as unknown as React.MouseEvent)
   }
 
+  const hotelLegRow = (dayId: number, { seg, name, targetId }: { seg: RouteSegment; name: string; targetId?: number }, placement: 'top' | 'bottom') => {
+    const connector = <HotelRouteConnector seg={seg} name={name} profile={routeProfile} placement={placement} />
+    const planTransit = targetId == null ? transitLegPlanner(dayId, seg) : undefined
+    const open = targetId != null
+      ? (e: React.MouseEvent) => (placement === 'top' ? openIncomingLegModeMenu : openLegModeMenu)(e, targetId, dayId, seg)
+      : planTransit && ((e: React.MouseEvent) => ctxMenu.open(e, transitOnlyMenuItems(planTransit, t)))
+    if (!canEditDays || !open) return connector
+    const label = targetId != null ? t('dayplan.transportMode.change') : t('transit.title')
+    return (
+      <Tooltip label={label} placement="top">
+        <div role="button" tabIndex={0} onClick={open} onKeyDown={e => openLegMenuByKey(e, open)} style={{ cursor: 'pointer' }} aria-label={label}>
+          {connector}
+        </div>
+      </Tooltip>
+    )
+  }
+
   return (
     // Sized as a flex child as well as by height: the desktop panel puts the Days / Road
     // trip switch above this, and at height 100% alone the list ran the switch's height
@@ -1432,18 +1450,20 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
         {days.map((day, index) => {
           const isSelected = selectedDayId === day.id
           const toggleDaySelection = () => {
-            if (isSelected) { onSelectDay(null); if (onDayDetail) onDayDetail(null) }
-            else { onSelectDay(day.id); if (onDayDetail) onDayDetail(day) }
+            const dayToOpen = isSelected && !props.openSelectedDayDetail ? null : day
+            onSelectDay(dayToOpen?.id ?? null)
+            onDayDetail?.(dayToOpen)
           }
           const isExpanded = expandedDays.has(day.id)
           const da = getDayAssignments(day.id)
           const formattedDate = formatDate(day.date, locale)
           const heading = dayHeadingParts(day.title || t('dayplan.dayN', { n: index + 1 }), formattedDate, dateFirst)
           const loc = da.find(a => a.place?.lat && a.place?.lng)
-          const hotelTop = hotelLegs[day.id]?.top
+          const { top: hotelTop, bottom: hotelBottom } = hotelLegs[day.id] ?? {}
           const timingPlan = dayTimingPlan(day, mergedItemsMap[day.id] || [],
             { days, assignments, reservations, accommodations, optimizeFromAccommodation, toursEnabled, places, tourStageStops: props.tourStageStops, tours: Array.from(props.plannedTourDurations?.values() ?? []).flatMap(value => value.tour ? [value.tour] : []) },
-            { segments: routeLegs[day.id] || {}, hotel: hotelLegs[day.id]?.top?.seg, profile: routeProfile ?? 'driving' })
+            { segments: routeLegs[day.id] || {}, hotel: hotelTop?.seg, profile: routeProfile ?? 'driving' })
+          const morningTravel = timingPlan?.legs.find(leg => leg.from.startsWith('hotel:'))
           const dayBookends = getDayBookendHotels(day, days, accommodations)
           const routeBookends = optimizeFromAccommodation !== false ? dayBookends : null
           const hasRouteBookend = !!(
@@ -1700,18 +1720,9 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                   }}
                 >
                   <DayTimingControls key={day.id} day={day} tripId={tripId} editable={canEditDays} />
-                  {!hotelTop && timingPlan?.legs.filter(leg => leg.from.startsWith('hotel:')).map(leg => <TravelTimingControl key={`${leg.from}:${leg.to}:${leg.mode}`} day={day} tripId={tripId} leg={leg} editable={canEditDays} />)}
-                  {hotelTop && (() => {
-                    const targetId = hotelTop.targetId
-                    const connector = <HotelRouteConnector seg={withTimingTravel(hotelTop.seg, timingPlan?.legs.find(leg => leg.from.startsWith('hotel:')))} name={hotelTop.name} profile={routeProfile} placement="top" />
-                    return canEditDays && targetId != null ? (
-                      <Tooltip label={t('dayplan.transportMode.change')} placement="top">
-                        <div role="button" tabIndex={0}  onClick={e => openIncomingLegModeMenu(e, targetId, day.id, hotelTop.seg)} onKeyDown={e => openLegMenuByKey(e, m => openIncomingLegModeMenu(m, targetId, day.id, hotelTop.seg))} style={{ cursor: 'pointer' }} aria-label={t('dayplan.transportMode.change')}>
-                          {connector}
-                        </div>
-                      </Tooltip>
-                    ) : connector
-                  })()}
+                  {hotelTop
+                    ? hotelLegRow(day.id, { ...hotelTop, seg: withTimingTravel(hotelTop.seg, morningTravel) }, 'top')
+                    : morningTravel && <TravelTimingControl key={`${morningTravel.from}:${morningTravel.to}:${morningTravel.mode}`} day={day} tripId={tripId} leg={morningTravel} editable={canEditDays} />}
                   {daySchedule.byPosition[day.id]?.start.map(si => <PluginDayScheduleRow key={`${si.pluginId}:${si.id}`} item={si} />)}
                   {visibleCount === 0 && !dayNoteUi ? (
                     <div
@@ -1802,7 +1813,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                         // The actions a right-click offers; the row's "…" offers the same, so a
                         // mouse that never right-clicks and the keyboard reach them too.
                         const placeMenu = () => [
-                          canEditPlaces && onEditPlace && { label: t('common.edit'), icon: Pencil, onClick: () => onEditPlace(place, assignment.id) },
+                          canEditPlaces && onEditPlace && { label: t('common.edit'), icon: Pencil, onClick: () => onEditPlace(place, assignment.id, timingPlan) },
                           canEditDays && onRemoveAssignment && { label: t('planner.removeFromDay'), icon: Trash2, onClick: () => onRemoveAssignment(day.id, assignment.id) },
                           canEditDays && place.lat != null && place.lng != null && {
                             label: assignment.route_excluded ? t('dayplan.includeInRoute') : t('dayplan.excludeFromRoute'),
@@ -1953,7 +1964,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                                   </Tooltip>
                                 )}
                               </div>
-                              <DayPlanPlaceSubline timing={timingPlan && !dayRowTour && !assignment.route_excluded ? <VisitTimingChips assignment={assignment} day={day} tripId={tripId} plan={timingPlan} editable={canEditDays} /> : undefined} place={place} cat={cat} tourTimes={tourTimes} isTourPlace={!!isTourPlace} timeFormat={timeFormat} assignmentId={assignment.id} tourStageKey={assignment.tour_stage_key} />
+                              <DayPlanPlaceSubline timing={timingPlan && !dayRowTour && !assignment.route_excluded ? <VisitTimingChips assignment={assignment} plan={timingPlan} /> : undefined} place={place} cat={cat} tourTimes={tourTimes} isTourPlace={!!isTourPlace} timeFormat={timeFormat} assignmentId={assignment.id} tourStageKey={assignment.tour_stage_key} />
                               {/* TIME-02: the tour's end runs past the start of the day's next timed item. */}
                               {dayRowTour && <TourOverrunLine overrun={dayItemOverrun(merged, idx, day.id, tourOfPlace)} />}
                               {assignment.notes && (
@@ -2449,17 +2460,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                     })
                   )}
                   {daySchedule.byPosition[day.id]?.end.map(si => <PluginDayScheduleRow key={`${si.pluginId}:${si.id}`} item={si} />)}
-                  {hotelLegs[day.id]?.bottom && (() => {
-                    const targetId = hotelLegs[day.id]?.bottom?.targetId
-                    const connector = <HotelRouteConnector seg={hotelLegs[day.id]!.bottom!.seg} name={hotelLegs[day.id]!.bottom!.name} profile={routeProfile} placement="bottom" />
-                    return canEditDays && targetId != null ? (
-                      <Tooltip label={t('dayplan.transportMode.change')} placement="top">
-                        <div role="button" tabIndex={0}  onClick={e => openLegModeMenu(e, targetId, day.id, hotelLegs[day.id]!.bottom!.seg)} onKeyDown={e => openLegMenuByKey(e, m => openLegModeMenu(m, targetId, day.id, hotelLegs[day.id]!.bottom!.seg))} style={{ cursor: 'pointer' }} aria-label={t('dayplan.transportMode.change')}>
-                          {connector}
-                        </div>
-                      </Tooltip>
-                    ) : connector
-                  })()}
+                  {hotelBottom && hotelLegRow(day.id, hotelBottom, 'bottom')}
                   <AssistantDayPreview tripId={tripId} dayId={day.id} />{/* The assistant's waiting changes, then the drop zone at the list end */}
                   <div
                     style={{ minHeight: 12, padding: '2px 8px' }}

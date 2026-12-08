@@ -135,10 +135,55 @@ describe('BookingImportService.preview', () => {
     const { svc } = make({
       kit: true,
       ai: true,
-      parse: async () => ({ kiItems: [], warnings: ['a.pdf: AI parsing failed — 429'], outcome: 'quota_exhausted' }),
+      parse: async () => ({ kiItems: [], warnings: ['a.pdf: AI parsing failed: 429'], outcome: 'quota_exhausted' }),
     });
     const res = await svc.preview([file()], 'fallback-on-empty', 1);
     expect(res.files).toEqual([{ fileName: 'a.pdf', aiAvailable: true, aiUsed: true, outcome: 'quota_exhausted' }]);
+  });
+
+  it('says no reservations were found only where the AI did not fail', async () => {
+    const failed = make({
+      kit: true,
+      ai: true,
+      extract: async () => [],
+      parse: async () => ({
+        kiItems: [],
+        warnings: ['a.pdf: AI parsing failed: LLM request failed (503): high demand'],
+        outcome: 'provider_error',
+      }),
+    });
+    expect((await failed.svc.preview([file()], 'fallback-on-empty', 1)).warnings).toEqual([
+      'a.pdf: AI parsing failed: LLM request failed (503): high demand',
+    ]);
+
+    const quiet = await Promise.all(
+      (['empty', undefined] as const).map((outcome) =>
+        make({
+          kit: true,
+          ai: true,
+          extract: async () => [],
+          parse: async () => ({ kiItems: [], warnings: [], ...(outcome && { outcome }) }),
+        }).svc.preview([file()], 'fallback-on-empty', 1),
+      ),
+    );
+    for (const res of quiet) expect(res.warnings).toEqual(['a.pdf: no reservations found']);
+
+    // The local router's warnings do not name the file, so the line that does stays.
+    const local = make({
+      kit: true,
+      ai: true,
+      extract: async () => [],
+      parse: async () => ({ kiItems: [], warnings: ['AI parsing failed: model not found'], outcome: 'provider_error' }),
+    });
+    expect((await local.svc.preview([file()], 'fallback-on-empty', 1)).warnings).toEqual([
+      'AI parsing failed: model not found',
+      'a.pdf: no reservations found',
+    ]);
+
+    const noAi = make({ kit: true, ai: false, extract: async () => [] });
+    expect((await noAi.svc.preview([file()], 'fallback-on-empty', 1)).warnings).toEqual([
+      'a.pdf: no reservations found',
+    ]);
   });
 
   it('fallback-on-empty: skips the LLM when kitinerary already found items', async () => {
@@ -406,6 +451,28 @@ describe('BookingImportService.confirm writes the booking with its cost', () => 
     metadata: { price: '49.9', priceCurrency: 'CHF' },
     source: { fileName: 'ticket.pdf', index: 0 },
   };
+
+  // #3238: the status the document states goes on the booking; a booking it says nothing about stays pending.
+  it('BOOKING-IMPORT-TX-STATUS: writes a confirmed booking as confirmed and anything else as pending', async () => {
+    const { svc, reservations } = makeConfirm();
+
+    await svc.confirm(
+      '5',
+      1,
+      [{ ...priced, metadata: { ...priced.metadata, reservationStatus: 'confirmed' } } as never],
+      'sock',
+    );
+    await svc.confirm(
+      '5',
+      1,
+      [{ ...priced, metadata: { ...priced.metadata, reservationStatus: 'cancelled' } } as never],
+      'sock',
+    );
+    await svc.confirm('5', 1, [priced as never], 'sock');
+
+    const statuses = reservations.createWithCostInTx.mock.calls.map((call) => (call as unknown[])[1]);
+    expect(statuses.map((data) => (data as { status?: string }).status)).toEqual(['confirmed', 'pending', 'pending']);
+  });
 
   it('BOOKING-IMPORT-TX-001: freezes the rate first, writes booking and cost in one call, announces the cost after the booking', async () => {
     const { svc, reservations, order, costEvents } = makeConfirm();

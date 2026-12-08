@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { adminApi } from '../../api/client';
+import { useWritesInOrder } from '../../hooks/useWritesInOrder';
 import { useTranslation } from '../../i18n';
 import { useAuthStore } from '../../store/authStore';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -87,26 +88,32 @@ export function useDefaultUserSettings({ errorMessage, previewCreatedAt }: Defau
       .catch(() => setLoaded(true));
   }, []);
 
+  // A field's save on blur and the reset clicked right after it reach the server in
+  // that order, or the save landing last would store the old value again.
+  const inOrder = useWritesInOrder();
+
+  const writeDefaults = (patch: Record<string, unknown>) =>
+    inOrder(async () => {
+      const updated: Defaults = await adminApi.updateDefaultUserSettings(patch);
+      setDefaults(updated);
+      return updated;
+    });
+
   const save = async (patch: Partial<Defaults>) => {
     try {
-      const updated = await adminApi.updateDefaultUserSettings(patch as Record<string, unknown>);
-      setDefaults(updated);
+      await writeDefaults(patch);
       toast.success(t('admin.defaultSettings.saved'));
     } catch (err: unknown) {
       toast.error(errorMessage(err, t('common.error')));
     }
   };
 
-  const saveCommonCurrencies = async (common_currencies: string[]) => {
-    const updated = await adminApi.updateDefaultUserSettings({ common_currencies });
-    setDefaults(updated);
-    return (updated as Defaults).common_currencies ?? [];
-  };
+  const saveCommonCurrencies = async (common_currencies: string[]) =>
+    (await writeDefaults({ common_currencies })).common_currencies ?? [];
 
   const reset = async (key: keyof Defaults) => {
     try {
-      const updated = await adminApi.updateDefaultUserSettings({ [key]: null });
-      setDefaults(updated);
+      await writeDefaults({ [key]: null });
       if (key === 'map_tile_url') setMapTileUrl('');
       if (key === 'mapbox_access_token') setMapboxToken('');
       if (key === 'carto_api_key') setCartoKey('');
@@ -119,8 +126,6 @@ export function useDefaultUserSettings({ errorMessage, previewCreatedAt }: Defau
       toast.error(errorMessage(err, t('common.error')));
     }
   };
-
-  const isSet = (key: keyof Defaults) => defaults[key] !== undefined;
 
   // Built once per mount, like the preview it feeds.
   const [mapPreviewPlaces] = useState((): Place[] => [adminPreviewPlace(previewCreatedAt())]);
@@ -172,7 +177,7 @@ export function useDefaultUserSettings({ errorMessage, previewCreatedAt }: Defau
     managed,
     presets: mapPresetsFor(managed, hasAmapKey),
     canMapbox: mapboxOffered(managed, operatorMapboxToken),
-    isSet,
+    isSet: (key: keyof Defaults) => defaults[key] !== undefined,
     save,
     saveCommonCurrencies,
     reset,

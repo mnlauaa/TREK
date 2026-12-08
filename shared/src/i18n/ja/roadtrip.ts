@@ -1,9 +1,10 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    '通常の滞在時間は1時間です。次の場所の開始時刻と移動時間が分かっている場合は、そこから出発時刻を逆算します。',
+  'timing.autoStayTravel': '{departure} 出発 · {place}まで{travel}',
   'timing.enabled': '時刻を自動計算',
-  'timing.fixedStart': '開始時刻指定',
-  'timing.fixedEnd': '終了時刻指定',
   'timing.help': '滞在時間と移動時間から到着・出発時刻を計算します。',
   'timing.fixedEndHint':
     '終了時刻を指定すると滞在時間が決まります。滞在時間を編集するには終了時刻を空欄にしてください。',

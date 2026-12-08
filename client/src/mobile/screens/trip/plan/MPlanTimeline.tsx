@@ -2,13 +2,14 @@ import { VisitTimingChips } from '../../../../components/Planner/timing/VisitTim
 import { DayTimingControls, TravelTimingControl } from '../../../../components/Planner/timing/TimingControls'
 import { getSpanPhase } from '../../../../utils/dayMerge'
 import { withTimingTravel } from '../../../../components/Planner/timing/itineraryTimingModel'
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { ArrowRight, BedDouble, CalendarDays, CalendarRange, ChevronRight, LogIn, LogOut, Map as MapIcon, MapPin, Pencil, PencilLine, Route, Ticket, TrainFront, Undo2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useContextMenu, ContextMenu } from '../../../../components/shared/ContextMenu'
 import MarkdownText from '../../../../components/shared/MarkdownText'
 import { fmtTransitDuration } from '../../../../components/Planner/transitDisplay'
-import { legModeMenuItems } from '../../../../components/Planner/useLegModeActions'
+import { stopNumbersOfDay } from '../../../../components/Planner/stopNumbers'
+import { legModeMenuItems, transitOnlyMenuItems } from '../../../../components/Planner/useLegModeActions'
 import { formatTime } from '../../../../utils/formatters'
 import { useMPlanTimeline, type MPlanTimelineController } from './useMPlanTimeline'
 import { cityPillsForDay } from './planTimelineModel'
@@ -118,16 +119,24 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
   const { t, trip, can } = planner
   const canEdit = can('day_edit', trip)
   const canEditPlaces = can('place_edit', trip)
-  const openLegMenu = (e: MouseEvent, assignmentId: number, seg: RouteSegment) => {
-    // Public transit sits under the road profiles, as on the desktop (#2398).
+  // The tap on a leg while editing: the mode menu of the stop that owns it, its
+  // outgoing mode for a leg it leaves, its incoming mode for one it enters from a
+  // booking or the morning hotel, as on the desktop. Public transit sits under the
+  // road profiles (#2398). A leg no stop owns, a booking's arrival to the hotel, can
+  // only have transit planned, and stays inert where that is not available.
+  const legTap = (seg: RouteSegment, owner: { id: number; incoming: boolean } | null): ((e: MouseEvent) => void) | undefined => {
+    if (!editing) return undefined
     const transitLeg = tl.transitLegFor(seg)
-    legMenu.open(e, legModeMenuItems(
-      tl.routeModeOptions,
-      mode => tl.setLegMode(assignmentId, mode),
-      t,
-      transitLeg ? () => tl.planTransitLeg(transitLeg, assignmentId) : undefined,
-    ))
+    const planTransit = transitLeg
+      ? () => tl.planTransitLeg(transitLeg, owner && !owner.incoming ? owner.id : undefined)
+      : undefined
+    if (owner) {
+      const pick = (mode: string | null) => (owner.incoming ? tl.setIncomingLegMode(owner.id, mode) : tl.setLegMode(owner.id, mode))
+      return e => legMenu.open(e, legModeMenuItems(tl.routeModeOptions, pick, t, planTransit))
+    }
+    return planTransit ? e => legMenu.open(e, transitOnlyMenuItems(planTransit, t)) : undefined
   }
+  const owned = (id: number | undefined, incoming: boolean) => (id != null ? { id, incoming } : null)
   const day = tl.day
   const dayId = day?.id
   // A stay chip shows the stay before anything can be changed, as on the
@@ -206,6 +215,9 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
   }
 
   const chrome = { editing, t, language: tl.language, timeFormat: tl.timeFormat }
+  // The numbers the map's pins carry, beside each stop (#2584).
+  const dayAssignments = planner.assignments[String(pageDayId)]
+  const stopNumbers = useMemo(() => stopNumbersOfDay(dayAssignments || []), [dayAssignments])
   const [cardScroll, setCardScroll] = useState<HTMLDivElement | null>(null)
   const cardFade = useEdgeFade(cardScroll, 'y')
 
@@ -268,7 +280,12 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
 
         {day && !tl.hotelLegs.top && tl.timingPlan?.legs.filter(leg => leg.from.startsWith('hotel:')).map(leg => <TravelTimingControl key={`${leg.from}:${leg.to}:${leg.mode}`} day={day} tripId={planner.tripId} leg={leg} editable={editing} />)}
         {tl.hotelLegs.top && (
-          <HotelConnRow seg={withTimingTravel(tl.hotelLegs.top.seg, tl.timingPlan?.legs.find(leg => leg.from.startsWith('hotel:')))} name={tl.hotelLegs.top.name} placement="top" />
+          <HotelConnRow
+            seg={withTimingTravel(tl.hotelLegs.top.seg, tl.timingPlan?.legs.find(leg => leg.from.startsWith('hotel:')))}
+            name={tl.hotelLegs.top.name}
+            placement="top"
+            onTap={legTap(tl.hotelLegs.top.seg, owned(tl.hotelLegs.top.assignmentId, true))}
+          />
         )}
         {dayId != null && daySchedule.byPosition[dayId]?.start.map(si => <PlanScheduleRow key={`${si.pluginId}:${si.id}`} item={si} />)}
 
@@ -279,9 +296,9 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
                 <Fragment key={row.key}>
                   <PlaceRow
                     timing={tl.timingPlan && row.assignment.place && !(planner.toursEnabled && planner.tours.some(tour => tour.place_id === row.assignment.place_id)) && !row.assignment.route_excluded ? <VisitTimingChips
-                      assignment={row.assignment} day={day} tripId={planner.tripId} plan={tl.timingPlan} editable={editing}
-                      onStay={draft => shell.openSheet('rtstay', { ...draft, fromItinerary: true })} /> : undefined}
+                      assignment={row.assignment} plan={tl.timingPlan} /> : undefined}
                     assignment={row.assignment}
+                    stopNumber={stopNumbers.get(row.assignment.id)}
                     tour={planner.toursEnabled ? planner.tours.find(tour => tour.place_id === row.assignment.place_id) : undefined}
                     fullPlace={tl.fullPlaceOf(row.assignment)}
                     linkedReservations={row.linkedReservations}
@@ -347,14 +364,25 @@ function PlanDayPage({ planner, shell, dayId: pageDayId, active, editing, legMen
               )
             case 'conn': {
               const leg = row.assignmentId != null ? tl.timingPlan?.legs.find(leg => leg.from === `assignment:${row.assignmentId}`) : travelAfter(tl.rows[rowIndex - 1])
-              return <ConnRow key={row.key} seg={withTimingTravel(row.seg, leg)} onTap={editing && row.assignmentId != null ? e => openLegMenu(e, row.assignmentId!, row.seg) : undefined} />
+              return (
+                <ConnRow
+                  key={row.key}
+                  seg={withTimingTravel(row.seg, leg)}
+                  onTap={legTap(row.seg, row.assignmentId != null ? owned(row.assignmentId, false) : owned(row.incomingAssignmentId, true))}
+                />
+              )
             }
           }
         })}
 
         {dayId != null && daySchedule.byPosition[dayId]?.end.map(si => <PlanScheduleRow key={`${si.pluginId}:${si.id}`} item={si} />)}
         {tl.hotelLegs.bottom && (
-          <HotelConnRow seg={tl.hotelLegs.bottom.seg} name={tl.hotelLegs.bottom.name} placement="bottom" />
+          <HotelConnRow
+            seg={tl.hotelLegs.bottom.seg}
+            name={tl.hotelLegs.bottom.name}
+            placement="bottom"
+            onTap={legTap(tl.hotelLegs.bottom.seg, owned(tl.hotelLegs.bottom.assignmentId, false))}
+          />
         )}
 
         {tl.rows.length === 0 && !editing && (

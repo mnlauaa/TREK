@@ -977,7 +977,7 @@ describe('DayPlanSidebar', () => {
     })} />)
     fireEvent.contextMenu(screen.getByText('Louvre Museum'))
     await user.click(screen.getByText('Edit'))
-    expect(onEditPlace).toHaveBeenCalledWith(place, assignment.id)
+    expect(onEditPlace).toHaveBeenCalledWith(place, assignment.id, undefined)
   })
 
   it('FE-PLANNER-DAYPLAN-214: without place_edit the menu still removes from the day but neither edits nor deletes the place (#2446)', () => {

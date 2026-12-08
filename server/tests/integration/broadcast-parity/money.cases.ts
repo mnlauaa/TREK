@@ -1,11 +1,10 @@
 import { BudgetItems } from '../../../src/db/entities/BudgetItems.entity';
 import { ExchangeRatesService } from '../../../src/nest/budget/exchange-rates.service';
+import { withRequestContext } from '../../../src/nest/database/request-context';
 import { updateRows } from '../../helpers/factories/rows';
 import { addTripMember } from '../../helpers/factories/trips';
 import type { CaseGroup, Scene } from './types';
 import { MikroORM } from '@mikro-orm/core';
-
-import { vi } from 'vitest';
 
 const TEMPLATES = "packing templates are the admin's global list: no trip room, and no screen shows them live";
 
@@ -110,21 +109,19 @@ export const money: CaseGroup = {
       expect: ['budget:settlement-deleted'],
     },
     {
-      // The expense in dollars has no rate frozen yet (1 reads as unfrozen); the
-      // server's quote is stubbed, so freezing it is the one change to announce.
       tool: 'freeze_budget_rates',
       needs: ['budgetItem'],
       setup: async (s, app) => {
+        const orm = app.get(MikroORM);
         await updateRows(
-          app.get(MikroORM),
+          orm,
           BudgetItems,
           { id: s.budgetItem.id },
-          { currency: 'USD', exchange_rate: 1 },
+          { currency: 'USD', exchange_rate: 1, exchange_rate_source: 'legacy' },
         );
-      },
-      stub: (app) => {
-        const rates = vi.spyOn(app.get(ExchangeRatesService), 'getRates').mockResolvedValue({ USD: 1.1 });
-        return () => rates.mockRestore();
+        await withRequestContext(orm, () =>
+          app.get(ExchangeRatesService).setTripExchangeRate(s.trip.id, 'USD', 1.1, s.owner.id),
+        );
       },
       args: (s) => ({ tripId: s.trip.id }),
       rest: { method: 'post', path: (s) => budget(s, '/freeze-rates'), body: () => ({}) },

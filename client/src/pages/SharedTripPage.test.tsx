@@ -1905,6 +1905,21 @@ describe('SharedTripPage', () => {
       expect(within(card).queryByText('Sainte-Chapelle')).toBeNull();
     });
 
+    it('shows the automatic departure derived from the shared day’s walking travel override', async () => {
+      const data = payload({});
+      const day = {
+        ...data.days[0], default_transport_mode: 'walking',
+        timing: { enabled: true, start: '09:00', travel: [{ from: 'assignment:11', to: 'assignment:12', mode: 'walking', minutes: 15 }] },
+      };
+      const assignments = { 1: [
+        { ...data.assignments[1][0], day_id: 1, place_id: 100 },
+        { id: 12, day_id: 1, place_id: 200, order_index: 1, assignment_time: '12:00', place: data.places[1] },
+      ] };
+      server.use(http.get('/api/shared/:token', () => HttpResponse.json({ ...data, days: [day], assignments })));
+      renderSharedTrip('timed-token');
+      expect(await screen.findByText(/departure.*11:45/i)).toBeInTheDocument();
+    });
+
     it('a travel-only link leaves out empty days and the unplanned pool', async () => {
       server.use(http.get('/api/shared/:token', () => HttpResponse.json(payload({ share_travel_only: true }))));
       renderSharedTrip('travel-token');

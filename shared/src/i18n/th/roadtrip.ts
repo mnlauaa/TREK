@@ -1,9 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint': 'ปกติจะแวะ 1 ชั่วโมง หากกำหนดเวลาเริ่มของสถานที่ถัดไปและทราบเวลาเดินทาง ระบบจะคำนวณเวลาออกให้',
+  'timing.autoStayTravel': 'ออกเวลา {departure} · เดินทางไป {place} ใช้เวลา {travel}',
   'timing.enabled': 'กำหนดเวลาอัตโนมัติ',
-  'timing.fixedStart': 'กำหนดเวลาเริ่ม',
-  'timing.fixedEnd': 'กำหนดเวลาสิ้นสุด',
   'timing.help': 'คำนวณเวลาถึงและออกจากระยะเวลาที่แวะและเวลาเดินทาง',
   'timing.fixedEndHint': 'เวลาสิ้นสุดกำหนดระยะเวลาที่แวะ เว้นเวลาสิ้นสุดว่างไว้เพื่อแก้ไขระยะเวลา',
   'timing.travelMissing': 'ยังไม่ได้ตั้งเวลาเดินทาง',

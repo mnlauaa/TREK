@@ -1,9 +1,15 @@
 import type { Assignment } from '../assignment/assignment.schema';
-import { computeSchedule, parseClock, type Schedule } from '../roadtrip/roadtripModel';
+import { computeSchedule, parseClock, type Schedule, type ScheduleStop } from '../roadtrip/roadtripModel';
 import type { DayTiming } from './day.schema';
 
 export function visitStay(a: Pick<Assignment, 'stay_minutes' | 'place'>): number {
   return a.stay_minutes ?? a.place.duration_minutes ?? 60;
+}
+
+export function visitStayMode(a: Pick<Assignment, 'stay_minutes' | 'place'>): 'auto' | 'fixed' | 'inherited' {
+  if (a.stay_minutes != null) return 'fixed';
+  // Place creation stores 60 even when the traveller never entered a duration.
+  return a.place.duration_minutes == null || a.place.duration_minutes === 60 ? 'auto' : 'inherited';
 }
 
 /** Saved clear is different from never overriding the place default. */
@@ -16,6 +22,18 @@ export function visitTimes(
   };
 }
 
+export function itineraryVisitStop(a: Assignment, tourMinutes?: number | null): ScheduleStop {
+  const times = visitTimes(a);
+  const end = parseClock(times.end);
+  return {
+    anchor: times.start,
+    dwellMinutes: tourMinutes === undefined ? visitStay(a) : tourMinutes,
+    dated: true,
+    ...(tourMinutes === undefined && a.tour_place_id == null ? { visitStayMode: visitStayMode(a) } : {}),
+    ...(end === null ? {} : { departureAt: end }),
+  };
+}
+
 export function itinerarySchedule(
   assignments: Assignment[],
   legs: (number | undefined)[],
@@ -24,16 +42,7 @@ export function itinerarySchedule(
 ): Schedule {
   const start = parseClock(timing.start)!;
   return computeSchedule(
-    assignments.map((a) => {
-      const times = visitTimes(a);
-      const end = parseClock(times.end);
-      return {
-        anchor: times.start,
-        dwellMinutes: visitStay(a),
-        dated: true,
-        ...(end === null ? {} : { departureAt: end }),
-      };
-    }),
+    assignments.map((a) => itineraryVisitStop(a)),
     legs,
     { notBefore: start + Math.round((initialTravelSeconds ?? 0) / 60), reachable: true, backfill: false },
   );

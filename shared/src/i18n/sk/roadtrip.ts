@@ -1,9 +1,10 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Návšteva trvá hodinu, pokiaľ ďalšia zastávka nemá pevný začiatok alebo nie je známy čas cesty.',
+  'timing.autoStayTravel': 'Odchod o {departure} · cesta na miesto {place} trvá {travel}',
   'timing.enabled': 'Automatické časovanie',
-  'timing.fixedStart': 'Pevný začiatok',
-  'timing.fixedEnd': 'Pevný koniec',
   'timing.help': 'Príchod a odchod sa počítajú podľa dĺžky pobytu a cesty.',
   'timing.fixedEndHint': 'Nastavenie konca určuje dĺžku pobytu. Ak chcete upraviť trvanie, nechajte koniec prázdny.',
   'timing.travelMissing': 'Čas cesty nie je nastavený',

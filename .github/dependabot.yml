@@ -26,15 +26,48 @@ updates:
       prefix: chore(deps)
       prefix-development: chore(deps-dev)
     groups:
+      # Packages that release in lockstep move together, so a PR never pins
+      # half of them on one version and half on the next.
+      # better-sqlite3 and kysely are pinned exactly by @mikro-orm/sqlite and
+      # share its connection, so they move with MikroORM.
+      mikro-orm:
+        patterns: ['@mikro-orm/*', better-sqlite3, kysely]
+        update-types: [minor, patch]
+      nestjs:
+        patterns: ['@nestjs/*']
+        update-types: [minor, patch]
       npm-minor-and-patch:
         update-types: [minor, patch]
     ignore:
+      # nestjs-zod, which validates every request body, does not support
+      # NestJS 12 yet. The framework moves by hand once it does.
+      - dependency-name: '@nestjs/*'
+        update-types: [version-update:semver-major]
       # TypeScript 7 is the native compiler and has no JavaScript API yet:
       # typescript-eslint, the coverage instrumenter and the Postgres probe all
       # call into it (readConfigFile, ScriptTarget). It moves by hand once the
       # tooling supports it.
       - dependency-name: typescript
         update-types: [version-update:semver-major]
+      # mapbox-gl 3.33 and later read the worker registry key before handling
+      # Set and Error, and maplibre-gl, bundled beside it, stamps that key on
+      # both built-ins: every vector tile then fails with "reading 'omit'".
+      # glWorkerRegistry.test.ts fails on a version with that order; it moves
+      # by hand once mapbox-gl checks the built-ins first again.
+      - dependency-name: mapbox-gl
+        versions: ['>=3.33.0']
+      # The packages below move by hand, each for its reason. A security
+      # advisory for one of them still shows up in the Security tab, where it
+      # is handled together with that reason.
+      #
+      # Pinned exactly by @nestjs/schedule; a newer cron of our own would be a
+      # second copy whose CronJob the scheduler does not accept.
+      - dependency-name: cron
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+      # Root pins that must name the rollup version the lockfile installs (the
+      # Alpine image needs the musl binaries).
+      - dependency-name: '@rollup/rollup-linux-*-musl'
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
 
   # plugin-sdk is standalone with a lockfile of its own and ships to npm.
   - package-ecosystem: npm

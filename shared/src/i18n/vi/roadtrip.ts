@@ -1,9 +1,10 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Thời gian dừng mặc định là 1 giờ, trừ khi điểm kế tiếp có giờ bắt đầu cố định và đã biết thời gian di chuyển.',
+  'timing.autoStayTravel': 'Rời đi lúc {departure} · mất {travel} để đến {place}',
   'timing.enabled': 'Tự động tính thời gian',
-  'timing.fixedStart': 'Giờ bắt đầu cố định',
-  'timing.fixedEnd': 'Giờ kết thúc cố định',
   'timing.help': 'Giờ đến và đi được tính theo thời gian lưu lại và di chuyển.',
   'timing.fixedEndHint': 'Giờ kết thúc quyết định thời gian lưu lại. Để trống giờ kết thúc để sửa thời lượng.',
   'timing.travelMissing': 'Chưa đặt thời gian di chuyển',
