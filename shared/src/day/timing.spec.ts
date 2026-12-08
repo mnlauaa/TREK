@@ -4,7 +4,7 @@ import { appointmentConflicts, itinerarySchedule, manualTravelMinutes, visitStay
 
 import { describe, expect, it } from 'vitest';
 
-const visit = (id: number, start: string | null = null, end: string | null = null, stay = 60) =>
+const visit = (id: number, start: string | null = null, end: string | null = null, stay: number | null = 60) =>
   assignmentSchema.parse({
     id,
     place_id: id,
@@ -18,6 +18,45 @@ const visit = (id: number, start: string | null = null, end: string | null = nul
 const timing = { enabled: true, start: '09:00', travel: [] };
 
 describe('itinerary predictions', () => {
+  it('uses an hour until the next visit has a fixed start and a known route', () => {
+    const stops = [visit(1, null, null, null), visit(2, null, null, null), visit(3, null, null, null)];
+    for (const stop of stops) stop.place.duration_minutes = 60;
+    const departures = () => itinerarySchedule(stops, [900, 900], timing).entries.map((e) => e.departure);
+    expect(departures()).toEqual(['10:00', '11:15', '12:30']);
+    stops[2]!.assignment_time = '12:00';
+    expect(departures()).toEqual(['10:00', '11:45', '13:00']);
+    expect(itinerarySchedule(stops, [900, undefined], timing).entries[1]).toMatchObject({ departure: '11:15' });
+    stops[1]!.assignment_end_time = '11:00';
+    expect(departures()).toEqual(['10:00', '11:00', '13:00']);
+    expect(itinerarySchedule(stops, [900, 900], timing).entries[1]?.autoStayMinutes).toBe(90);
+  });
+
+  it.each([
+    [60, null, '10:00'],
+    [0, null, '09:00'],
+    [null, 45, '09:45'],
+    [null, 0, '09:00'],
+  ] as const)('respects visit %s and place %s minutes before a fixed start', (stay, placeMinutes, departure) => {
+    const first = visit(1, null, null, stay);
+    first.place.duration_minutes = placeMinutes;
+    expect(itinerarySchedule([first, visit(2, '12:00')], [900], timing).entries[0]!.departure).toBe(departure);
+  });
+
+  it('leaves immediately and reports even a one-minute delay when travel alone misses the start', () => {
+    const result = itinerarySchedule([visit(1, null, null, null), visit(2, '09:14')], [900], timing);
+    expect(result.entries[0]).toMatchObject({ departure: '09:00', autoStayMinutes: 0 });
+    expect(result.entries[1]).toMatchObject({ arrival: '09:15', plannedArrival: '09:14' });
+    expect(result.warnings).toContainEqual({ index: 1, code: 'late', minutes: 1 });
+  });
+
+  it('does not move a dated next start into tomorrow when arrival is already past midnight', () => {
+    const stops = [visit(1, '23:30', null, 60), visit(2, null, null, null), visit(3, '01:00')];
+    const result = itinerarySchedule(stops, [0, 900], timing);
+    expect(result.entries[1]).toMatchObject({ departure: '00:30', departureDayOffset: 1, autoStayMinutes: 0 });
+    expect(result.entries[2]).toMatchObject({ arrival: '00:45', dayOffset: 1, plannedArrival: '01:00' });
+    expect(result.warnings).toContainEqual({ index: 2, code: 'late', minutes: 1425 });
+  });
+
   it('uses travel and stay, waits for Start, and derives stay from End', () => {
     const stops = [visit(1), visit(2, '11:00', null, 30), visit(3, null, '14:00', 5), visit(4, '15:00', '16:00', 5)];
     const before = JSON.stringify(stops);

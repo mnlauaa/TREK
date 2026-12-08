@@ -20,7 +20,7 @@ interface Assignment {
 interface SharedPlanViewProps {
   // The share payload is an open-ended snapshot, typed loosely at the hook.
   data: {
-    days?: { id: number; day_number: number; title?: string | null; date?: string | null; timing?: DayTiming }[]
+    days?: { id: number; day_number: number; title?: string | null; date?: string | null; timing?: DayTiming; default_transport_mode?: string | null }[]
     assignments?: Record<string, Assignment[]>
     dayNotes?: Record<string, { id: number; text: string; time?: string | null; sort_order?: number | null }[]>
     places?: (MapPlace & { category_id?: number | null })[]
@@ -106,7 +106,7 @@ export function SharedPlanView({ data, selectedDay, onSelectDay, onPickDayOnMap,
             dayTransports: transports,
             dayId: day.id,
           }).filter(item => !(item.type === 'transport' && hidesOnMiddleDay(item.data, day.id)))
-          const timingPlan = day.timing?.enabled ? buildItineraryTiming({ items: items, dayId: day.id, timing: day.timing, segments: [], profile: 'driving', initialSeconds: itineraryInitialTravel(day.id, {
+          const timingPlan = day.timing?.enabled ? buildItineraryTiming({ items, dayId: day.id, timing: day.timing, segments: [], profile: day.default_transport_mode ?? 'driving', initialSeconds: itineraryInitialTravel(day.id, {
             days, assignments, reservations: data.reservations || [], accommodations: data.accommodations || [], optimizeFromAccommodation: true,
           } as DayRouteInputs, []) }) : undefined
           const stays = (data.accommodations || []).filter(a => isDayInAccommodationRange(day, a.start_day_id, a.end_day_id, days))

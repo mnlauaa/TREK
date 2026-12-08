@@ -1,6 +1,8 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint': '預設停留 1 小時。若下一站有固定開始時間，且已知交通時間，就會自動回推離開時間。',
+  'timing.autoStayTravel': '{departure} 離開 · 前往{place}需 {travel}',
   'timing.enabled': '自動安排時間',
   'timing.help': '依停留與交通時間，自動計算抵達與離開時間。',
   'timing.fixedEndHint': '設定結束時間後，停留時間會自動計算。留空即可修改停留時長。',

@@ -768,7 +768,7 @@ export function useTripPlanner() {
     showDayDetail, setShowDayDetail, dayDetailCollapsed, setDayDetailCollapsed,
     stayPickerDayId, setStayPickerDayId,
     showPlaceForm, setShowPlaceForm, editingPlace, setEditingPlace,
-    prefillCoords, setPrefillCoords, editingAssignmentId, setEditingAssignmentId,
+    prefillCoords, setPrefillCoords, editingAssignmentId, setEditingAssignmentId, editingTimingPlan: plannerDialogs.editingTimingPlan,
     placeFormDayId, setPlaceFormDayId, reservationModalDayId, setReservationModalDayId,
     stopDraft, setStopDraft, saveStopDraft, saveStopDraftAsNight, stopDraftToForm, stopDraftDuplicate, reorderRoadtripStop,
     stayRelease, setStayRelease, confirmStayRelease,

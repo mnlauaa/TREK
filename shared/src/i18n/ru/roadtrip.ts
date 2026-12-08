@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'Остановка длится час, если для следующего места не задано время начала или неизвестно время в пути.',
+  'timing.autoStayTravel': 'Выход в {departure} · до {place} в пути {travel}',
   'timing.enabled': 'Автоматический расчёт времени',
   'timing.help': 'Прибытие и отправление рассчитываются по времени пребывания и пути.',
   'timing.fixedEndHint':

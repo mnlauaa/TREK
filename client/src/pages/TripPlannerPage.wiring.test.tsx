@@ -953,10 +953,10 @@ describe('TripPlannerPage — day plan sidebar wiring', () => {
     expect(hookState.selectAssignment).toHaveBeenCalledWith(null)
 
     act(() => { props('dayPlan').onEditPlace(place, 10) })
-    expect(hookState.setEditingAssignmentId).toHaveBeenCalledWith(10)
+    expect(hookState.setEditingAssignmentId).toHaveBeenCalledWith(10, undefined)
 
     act(() => { props('dayPlan').onEditPlace(place, undefined) })
-    expect(hookState.setEditingAssignmentId).toHaveBeenLastCalledWith(null)
+    expect(hookState.setEditingAssignmentId).toHaveBeenLastCalledWith(null, undefined)
 
     act(() => { props('dayPlan').onDeletePlace(1) })
     expect(hookState.handleDeletePlace).toHaveBeenCalledWith(1)

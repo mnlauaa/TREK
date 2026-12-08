@@ -1,6 +1,9 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint':
+    'La visita dura una hora, tret que la parada següent tingui una hora d’inici fixa i es conegui el temps de trajecte.',
+  'timing.autoStayTravel': 'Sortida a les {departure} · {travel} fins a {place}',
   'timing.enabled': 'Horaris automàtics',
   'timing.help': 'L’arribada i la sortida es calculen segons l’estada i el trajecte.',
   'timing.fixedEndHint': 'Definir el final determina l’estada. Deixa el final buit per editar la durada.',

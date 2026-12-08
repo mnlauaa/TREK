@@ -384,6 +384,41 @@ describe('getSharedTripData', () => {
     expect(entry.place.end_time).toBe('15:00');
   });
 
+  it('shares the transport modes that select timed travel estimates only while day timing is enabled', async () => {
+    const { trip, token } = await seedSharedTrip();
+    const day = createDay(testDb, trip.id);
+    const place = createPlace(testDb, trip.id, { name: 'Café' });
+    const visit = createDayAssignment(testDb, day.id, place.id);
+    await updateRows(t, Days, { id: day.id }, { default_transport_mode: 'walking' });
+    await updateRows(
+      t,
+      DayAssignments,
+      { id: visit.id },
+      { leg_transport_mode: 'cycling', incoming_leg_transport_mode: 'driving' },
+    );
+    const read = async () => {
+      const data = await svc.getSharedTripData(token);
+      if (!data) throw new Error('Expected the seeded share token to return trip data');
+      return data;
+    };
+    const timed = await read();
+    expect(timed.days[0]).toMatchObject({ default_transport_mode: 'walking', timing: { enabled: true } });
+    expect(timed.assignments[day.id][0]).toMatchObject({
+      leg_transport_mode: 'cycling',
+      incoming_leg_transport_mode: 'driving',
+    });
+    await updateRows(
+      t,
+      Days,
+      { id: day.id },
+      { timing_json: JSON.stringify({ enabled: false, start: '09:00', travel: [] }) },
+    );
+    const untimed = await read();
+    expect(untimed.days[0]).not.toHaveProperty('default_transport_mode');
+    expect(untimed.assignments[day.id][0]).not.toHaveProperty('leg_transport_mode');
+    expect(untimed.assignments[day.id][0]).not.toHaveProperty('incoming_leg_transport_mode');
+  });
+
   it('SHARE-SVC-015: orders assignments by order_index, then created_at as tiebreaker', async () => {
     const { trip, token } = await seedSharedTrip();
     const day = createDay(testDb, trip.id);
@@ -480,6 +515,7 @@ describe('getSharedTripData', () => {
     const data = (await svc.getSharedTripData(token))!;
     expect(data.permissions.share_travel_only).toBe(true);
     expect(data.assignments[day.id].map((a: any) => a.place.name)).toEqual(['Hotel']);
+    expect(data.assignments[day.id][0]).not.toHaveProperty('leg_transport_mode');
     expect(data.dayNotes).toEqual({});
     expect(data.places.map((p: any) => p.name)).toEqual(['Hotel']);
     expect(data.reservations.map((r: any) => r.type).sort()).toEqual(['flight', 'hotel']);
