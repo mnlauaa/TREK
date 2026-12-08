@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MergedItem } from '../../../utils/dayMerge';
 import { buildItineraryTiming, withTimingTravel } from './itineraryTimingModel';
 
-const visit = (id: number, stay = 60): MergedItem => ({
+const visit = (id: number, stay: number | null = 60): MergedItem => ({
   type: 'place',
   sortKey: id,
   data: assignmentSchema.parse({
@@ -22,6 +22,41 @@ const timing = {
 };
 
 describe('regular itinerary timing adapter', () => {
+  it('fits a blank stay to a fixed place using the selected leg mode and manual override', () => {
+    const cafe = visit(1, null);
+    const lunch = visit(2, null);
+    lunch.data.assignment_time = '12:00';
+    const build = (profile: string) =>
+      buildItineraryTiming({ items: [cafe, lunch], dayId: 1, timing, segments: [], profile }).schedule.entries;
+    expect(build('walking')[0]).toMatchObject({ arrival: '09:00', departure: '11:30', autoStayMinutes: 150 });
+    expect(build('driving')[0]).toMatchObject({ arrival: '09:00', departure: '10:00' });
+    expect(build('driving')[0]).not.toHaveProperty('autoStayMinutes');
+    cafe.data.stay_minutes = 60;
+    expect(build('walking')[0]).toMatchObject({ departure: '10:00', autoStayMinutes: 150 });
+  });
+
+  it('keeps the ordinary stay before a timed booking at the same location', () => {
+    const parking: MergedItem = {
+      type: 'transport',
+      sortKey: 2,
+      data: {
+        id: 10,
+        type: 'parking',
+        day_id: 1,
+        reservation_time: '12:00',
+        endpoints: [{ role: 'from', lat: 1, lng: 1 }],
+      },
+    };
+    const plan = buildItineraryTiming({
+      items: [visit(1, null), parking],
+      dayId: 1,
+      timing,
+      segments: [],
+      profile: 'walking',
+    });
+    expect(plan.schedule.entries.map((e) => e.departure)).toEqual(['10:00', '12:00']);
+  });
+
   it('uses exact manual legs without a map route and shifts later visits when stay changes', () => {
     const plan = buildItineraryTiming({
       items: [visit(1, 90), visit(2)],

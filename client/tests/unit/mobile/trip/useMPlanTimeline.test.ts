@@ -511,7 +511,7 @@ describe('useMPlanTimeline', () => {
       result.current.editAssignment(A_PARK)
     })
     expect(planner.handleRemoveAssignment).toHaveBeenCalledWith(2, 12)
-    expect(planner.openPlaceEditor).toHaveBeenCalledWith(PARK, 12)
+    expect(planner.openPlaceEditor).toHaveBeenCalledWith(PARK, 12, undefined)
   })
 
   it('FE-MOB-PLTL-027: does not open the editor for a stop missing from the pool', async () => {

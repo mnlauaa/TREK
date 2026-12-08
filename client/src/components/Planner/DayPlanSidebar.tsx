@@ -136,7 +136,7 @@ export interface DayPlanSidebarProps {
    */
   onMoveToDay?: (assignmentId: number, fromDayId: number, toDayId: number, position?: number) => Promise<void>
   onRemoveAssignment: (dayId: number, assignmentId: number) => void
-  onEditPlace: (place: Place, assignmentId?: number) => void
+  onEditPlace: (place: Place, assignmentId?: number, timingPlan?: ReturnType<typeof dayTimingPlan>) => void
   onDeletePlace: (placeId: number) => void
   reservations?: Reservation[]
   visibleConnectionIds?: number[]
@@ -1813,7 +1813,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                         // The actions a right-click offers; the row's "…" offers the same, so a
                         // mouse that never right-clicks and the keyboard reach them too.
                         const placeMenu = () => [
-                          canEditPlaces && onEditPlace && { label: t('common.edit'), icon: Pencil, onClick: () => onEditPlace(place, assignment.id) },
+                          canEditPlaces && onEditPlace && { label: t('common.edit'), icon: Pencil, onClick: () => onEditPlace(place, assignment.id, timingPlan) },
                           canEditDays && onRemoveAssignment && { label: t('planner.removeFromDay'), icon: Trash2, onClick: () => onRemoveAssignment(day.id, assignment.id) },
                           canEditDays && place.lat != null && place.lng != null && {
                             label: assignment.route_excluded ? t('dayplan.includeInRoute') : t('dayplan.excludeFromRoute'),

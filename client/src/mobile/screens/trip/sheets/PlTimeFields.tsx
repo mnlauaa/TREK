@@ -64,7 +64,7 @@ export default function PlTimeFields({
         </div>
       </div>
       {assignment && !tour ? (
-        <VisitStayField assignment={assignment} value={stay} onChange={value => onChange('assignment_stay', value)} fixedEnd={!!endTime} />
+        <VisitStayField assignment={assignment} plan={planner.editingTimingPlan} start={startTime} roadtrip={endIsLeave} value={stay} onChange={value => onChange('assignment_stay', value)} end={endTime} />
       ) : assignment && (
         <div className="mt-2">
           <Eyebrow className="mb-[5px] uppercase">{stayLabel}</Eyebrow>

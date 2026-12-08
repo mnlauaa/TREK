@@ -1,4 +1,4 @@
-import { manualTravelMinutes, visitStay, visitTimes, type DayTiming, type TourListItem } from '@trek/shared';
+import { itineraryVisitStop, manualTravelMinutes, type DayTiming, type TourListItem } from '@trek/shared';
 import { computeSchedule, formatDurationShort, parseClock, type ScheduleStop } from '@trek/shared/roadtrip';
 import type { Assignment, Day, Reservation, RouteSegment } from '../../../types';
 import { getSpanPhase, getTransportRouteEndpoints, type MergedItem } from '../../../utils/dayMerge';
@@ -93,11 +93,12 @@ export function buildItineraryTiming({
   });
   const initialLeg = typeof initialSeconds === 'object' && initialSeconds !== null ? initialSeconds : undefined;
   const initial = initialLeg ? (initialLeg.seconds ?? null) : (initialSeconds as number | null | undefined);
+  const notBefore = initial === null ? null : (parseClock(timing.start) ?? 0) + Math.round((initial ?? 0) / 60);
   const schedule = computeSchedule(
     nodes.map((n) => n.stop),
     legs.map((l) => l.seconds),
     {
-      notBefore: initial === null ? null : (parseClock(timing.start) ?? 0) + Math.round((initial ?? 0) / 60),
+      notBefore,
       reachable: true,
       backfill: false,
     }
@@ -105,7 +106,7 @@ export function buildItineraryTiming({
   nodes.forEach((node, i) => {
     if (node.stop.dwellMinutes === null && node.stop.departureAt === undefined) schedule.entries[i].departure = null;
   });
-  return { nodes, legs: initialLeg ? [initialLeg, ...legs] : legs, schedule };
+  return { nodes, legs: initialLeg ? [initialLeg, ...legs] : legs, schedule, notBefore };
 }
 
 /** Use the route builder's hotel gates, even while its estimate is unavailable. */
@@ -213,22 +214,15 @@ function assignmentNode(assignment: Assignment, projection?: DayItineraryItem, t
       stop: { anchor: null, dwellMinutes: 0 },
     };
   }
-  const times = visitTimes(assignment);
-  const end = parseClock(times.end);
+  const tourMinutes = tour
+    ? (tourDayTimeOf({ start: '00:00', end: null, stageKey: assignment.tour_stage_key }, tour)?.totalMinutes ?? null)
+    : undefined;
   return {
     key: `assignment:${assignment.id}`,
     assignment,
     from: projection?.kind === 'tour' ? projection.start : point(assignment.place),
     to: projection?.kind === 'tour' ? projection.end : point(assignment.place),
-    stop: {
-      anchor: times.start,
-      dwellMinutes: tour
-        ? (tourDayTimeOf({ start: '00:00', end: null, stageKey: assignment.tour_stage_key }, tour)?.totalMinutes ??
-          null)
-        : visitStay(assignment),
-      dated: true,
-      ...(end === null ? {} : { departureAt: end }),
-    },
+    stop: itineraryVisitStop(assignment, tourMinutes),
   };
 }
 

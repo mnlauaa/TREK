@@ -9,19 +9,21 @@ export function VisitStayInput({
   onChange,
   label,
   className,
+  placeholder,
 }: {
   assignment: Assignment;
   value: string | undefined;
   onChange: (value: string) => void;
   label: string;
   className: string;
+  placeholder?: string;
 }) {
   return (
     <NumericInput
       aria-label={label}
       className={className}
       value={value}
-      placeholder={String(visitStay({ ...assignment, stay_minutes: null }))}
+      placeholder={placeholder ?? String(visitStay({ ...assignment, stay_minutes: null }))}
       onValueChange={(next) => onChange(Number(next) > STAY_MAX ? String(STAY_MAX) : next)}
     />
   );

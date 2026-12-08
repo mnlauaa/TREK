@@ -1,6 +1,8 @@
 import type { TranslationStrings } from '../types';
 
 const roadtrip: TranslationStrings = {
+  'timing.autoStayHint': 'משך הביקור הוא שעה, אלא אם נקבעה שעת התחלה לתחנה הבאה וזמן הנסיעה אליה ידוע.',
+  'timing.autoStayTravel': 'יציאה בשעה {departure} · זמן הנסיעה אל {place} הוא {travel}',
   'timing.enabled': 'תזמון אוטומטי',
   'timing.help': 'ההגעה והיציאה מחושבות לפי משך השהייה והנסיעה.',
   'timing.fixedEndHint': 'הגדרת הסיום קובעת את משך השהייה. השאירו את הסיום ריק כדי לערוך את המשך.',
