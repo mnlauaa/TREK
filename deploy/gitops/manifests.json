@@ -12,7 +12,7 @@
         "name": "trek",
         "namespace": "trek",
         "annotations": {
-          "trek.deploy/revision": "9be63d03b4a8689b8cbdabf5aa93d23e13c69db9"
+          "trek.deploy/revision": "503e27461e10f29227ef3c1241ea9dc7c22a1558"
         }
       },
       "spec": {
@@ -119,7 +119,7 @@
                     }
                   }
                 ],
-                "image": "ghcr.io/mnlauaa/trek@sha256:953d7f61107034e3d1a916e080fe854dc79635d068c88c322abfe6d3440700c6",
+                "image": "ghcr.io/mnlauaa/trek@sha256:7cb6191373350908047ff1830da1f72b8254cf057f3d2972d5bd95d6f1f75fbf",
                 "imagePullPolicy": "IfNotPresent",
                 "livenessProbe": {
                   "failureThreshold": 3,
@@ -430,11 +430,11 @@
                 "env": [
                   {
                     "name": "CANDIDATE_IMAGE",
-                    "value": "ghcr.io/mnlauaa/trek@sha256:953d7f61107034e3d1a916e080fe854dc79635d068c88c322abfe6d3440700c6"
+                    "value": "ghcr.io/mnlauaa/trek@sha256:7cb6191373350908047ff1830da1f72b8254cf057f3d2972d5bd95d6f1f75fbf"
                   },
                   {
                     "name": "SOURCE_SHA",
-                    "value": "9be63d03b4a8689b8cbdabf5aa93d23e13c69db9"
+                    "value": "503e27461e10f29227ef3c1241ea9dc7c22a1558"
                   },
                   {
                     "name": "PYTHONDONTWRITEBYTECODE",
@@ -530,7 +530,7 @@
             "initContainers": [
               {
                 "name": "ensure-image-pulled",
-                "image": "ghcr.io/mnlauaa/trek@sha256:953d7f61107034e3d1a916e080fe854dc79635d068c88c322abfe6d3440700c6",
+                "image": "ghcr.io/mnlauaa/trek@sha256:7cb6191373350908047ff1830da1f72b8254cf057f3d2972d5bd95d6f1f75fbf",
                 "command": [
                   "/usr/bin/true"
                 ],
@@ -583,11 +583,11 @@
                 "env": [
                   {
                     "name": "CANDIDATE_IMAGE",
-                    "value": "ghcr.io/mnlauaa/trek@sha256:953d7f61107034e3d1a916e080fe854dc79635d068c88c322abfe6d3440700c6"
+                    "value": "ghcr.io/mnlauaa/trek@sha256:7cb6191373350908047ff1830da1f72b8254cf057f3d2972d5bd95d6f1f75fbf"
                   },
                   {
                     "name": "SOURCE_SHA",
-                    "value": "9be63d03b4a8689b8cbdabf5aa93d23e13c69db9"
+                    "value": "503e27461e10f29227ef3c1241ea9dc7c22a1558"
                   },
                   {
                     "name": "PYTHONDONTWRITEBYTECODE",
@@ -717,11 +717,11 @@
                 "env": [
                   {
                     "name": "CANDIDATE_IMAGE",
-                    "value": "ghcr.io/mnlauaa/trek@sha256:953d7f61107034e3d1a916e080fe854dc79635d068c88c322abfe6d3440700c6"
+                    "value": "ghcr.io/mnlauaa/trek@sha256:7cb6191373350908047ff1830da1f72b8254cf057f3d2972d5bd95d6f1f75fbf"
                   },
                   {
                     "name": "SOURCE_SHA",
-                    "value": "9be63d03b4a8689b8cbdabf5aa93d23e13c69db9"
+                    "value": "503e27461e10f29227ef3c1241ea9dc7c22a1558"
                   },
                   {
                     "name": "PYTHONDONTWRITEBYTECODE",
