@@ -46,7 +46,7 @@ function makePlanner(overrides: Record<string, unknown> = {}) {
     tripId: 4,
     selectedDayId: 11,
     roadtripRoutes: { days: [STAGE] },
-    setRoadtripStay: vi.fn(async () => undefined),
+    setRoadtripStay: vi.fn(async () => true),
     ...overrides,
   } as unknown as Partial<TripPlanner>)
 }
@@ -79,7 +79,7 @@ describe('MRtStaySheet', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('FE-MOB-RTSTAY-002: opens on the stay the place carries, named and scoped', () => {
+  it('FE-MOB-RTSTAY-002: opens on the named visit without claiming a trip-wide change', () => {
     renderSheet()
     expect(screen.getByRole('dialog', { name: 'Add a stay' })).toBeInTheDocument()
     expect(screen.getByText('Bremen Marktplatz')).toBeInTheDocument()
@@ -127,6 +127,13 @@ describe('MRtStaySheet', () => {
     expect(value()).toHaveValue('45')
   })
 
+  it('uses the localized decimal-hour label for the 90-minute preset', async () => {
+    seedStore(useSettingsStore, { settings: { ...useSettingsStore.getState().settings, language: 'de' } })
+    renderSheet()
+    fireEvent.click(await screen.findByRole('button', { name: '1,5 h' }))
+    expect(screen.getByRole('textbox')).toHaveValue('90')
+  })
+
   it('FE-MOB-RTSTAY-007: previews the new departure as arrival plus the stay', () => {
     renderSheet({}, { sheet: { id: 'rtstay', payload: { placeId: 201, minutes: 30, name: 'Hamburg Hafen' } } })
     expect(screen.getByText('09:15')).toBeInTheDocument()
@@ -158,10 +165,16 @@ describe('MRtStaySheet', () => {
     expect(screen.getByText('9:45 AM')).toBeInTheDocument()
   })
 
-  it('FE-MOB-RTSTAY-011: drops the preview when the stop is not on the stage', () => {
-    renderSheet({ selectedDayId: 99 })
+  it('FE-MOB-RTSTAY-011: drops the preview when the stop is not part of a routed stage', () => {
+    renderSheet({ roadtripRoutes: { days: [] } })
     expect(screen.queryByText('Arrive')).not.toBeInTheDocument()
     expect(screen.queryByText('Leave')).not.toBeInTheDocument()
+  })
+
+  it('uses the visit time from its own stage when the selected day has changed', () => {
+    renderSheet({ selectedDayId: 99 })
+    expect(screen.getByText('Arrive')).toBeInTheDocument()
+    expect(screen.getByText('Leave')).toBeInTheDocument()
   })
 
   it('FE-MOB-RTSTAY-012: saving writes the minutes on the visit it was opened on, then hands back to the stop', async () => {
@@ -173,6 +186,20 @@ describe('MRtStaySheet', () => {
     // sheet's own payload left it unable to resolve anything, so it drew nothing while still
     // counting as open, and the day swipe stayed blocked behind it.
     expect(shell.openSheet).toHaveBeenCalledWith('rtstop', { dayId: 11, assignmentId: 102 })
+  })
+
+  it('previews the itinerary arrival and returns to the plan after saving', async () => {
+    const { planner, shell } = renderSheet({}, {
+      sheet: { id: 'rtstay', payload: { fromItinerary: true, arrival: '10:00', placeId: 202, minutes: 30, dayId: 11, assignmentId: 102 } },
+    })
+
+    expect(screen.getByText('10:00')).toBeInTheDocument()
+    expect(screen.getByText('10:30')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(shell.closeSheet).toHaveBeenCalled())
+    expect(planner.setRoadtripStay).toHaveBeenCalledWith(202, 30, 102)
+    expect(shell.openSheet).not.toHaveBeenCalled()
   })
 
   it('FE-MOB-RTSTAY-019: with no row to go back to it closes rather than opening a sheet that resolves to nothing', async () => {
@@ -218,6 +245,18 @@ describe('MRtStaySheet', () => {
     await waitFor(() => expect(planner.toast.error).toHaveBeenCalledWith('Unknown error'))
     expect(value()).toHaveValue('30')
     expect(shell.openSheet).not.toHaveBeenCalled()
+  })
+
+  it('keeps the duration and dialog open when the save reports a failure', async () => {
+    const { planner, shell } = renderSheet({ setRoadtripStay: vi.fn(async () => false) })
+    fireEvent.click(plus())
+    const save = screen.getByRole('button', { name: 'Save' })
+    fireEvent.click(save)
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(planner.setRoadtripStay).toHaveBeenCalledWith(202, 35, 102)
+    expect(value()).toHaveValue('35')
+    expect(shell.openSheet).not.toHaveBeenCalled()
+    expect(shell.closeSheet).not.toHaveBeenCalled()
   })
 
   it('FE-MOB-RTSTAY-016: without the edit right there is nothing to set the stay with', () => {

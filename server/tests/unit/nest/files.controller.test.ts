@@ -637,6 +637,16 @@ describe('FilesDownloadController', () => {
     });
   });
 
+  it('hands a saved mail (.eml) over as a download, never inline (#3349)', async () => {
+    const storage = dstor();
+    const s = dsvc({ getFileById: vi.fn().mockReturnValue({ filename: 'mail.eml', original_name: 'Booking.eml' }) });
+    await new FilesDownloadController(s, storage, addonsOn).download(req, res, '5', '9');
+    expect(storage.sendToResponse).toHaveBeenCalledWith('files', 'mail.eml', res, {
+      contentType: 'message/rfc822',
+      disposition: 'attachment; filename="Booking.eml"',
+    });
+  });
+
   it('falls back to the stored basename when a .pkpass has no original name', async () => {
     const storage = dstor();
     const s = dsvc({ getFileById: vi.fn().mockReturnValue({ filename: 'pass.pkpass', original_name: null }) });
@@ -689,6 +699,15 @@ describe('PhotosController', () => {
     expect(stream).toHaveBeenCalledWith(res, 1, 5, 'thumbnail');
     await c.original(user2, '5', res);
     expect(stream).toHaveBeenCalledWith(res, 1, 5, 'original', undefined);
+  });
+
+  it('streams the preview a large tile asks for, behind the same id and access checks (#2874)', async () => {
+    const stream = vi.fn().mockResolvedValue(undefined);
+    await new PhotosController(psvc({ stream })).preview(user2, '5', res);
+    expect(stream).toHaveBeenCalledWith(res, 1, 5, 'preview');
+    await expect(new PhotosController(psvc()).preview(user2, '0x5', res)).rejects.toMatchObject({ status: 400 });
+    const denied = new PhotosController(psvc({ canAccess: vi.fn().mockReturnValue(false) }));
+    await expect(denied.preview(user2, '5', res)).rejects.toMatchObject({ status: 403 });
   });
 
   it('info writes the data, maps a service error', async () => {

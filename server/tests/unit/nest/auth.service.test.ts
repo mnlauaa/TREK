@@ -15,10 +15,10 @@ import { invalidateMcpSessions, revokeUserSessions } from '../../../src/mcp/sess
 import { EphemeralTokenService } from '../../../src/nest/auth-core/ephemeral-token.service';
 import { createEphemeralToken } from '../../../src/nest/auth-core/ephemeral-tokens';
 import { verifyJwtAndLoadUser } from '../../../src/nest/auth-core/jwt-verify';
+import { WebauthnConfigService } from '../../../src/nest/auth-core/webauthn-config.service';
 import { hashBackupCode } from '../../../src/nest/auth/auth.helpers';
 import { AuthService } from '../../../src/nest/auth/auth.service';
 import { UserCleanupService } from '../../../src/nest/auth/user-cleanup.service';
-import { WebauthnConfigService } from '../../../src/nest/auth/webauthn-config.service';
 import { BudgetService } from '../../../src/nest/budget/budget.service';
 import { encrypt_api_key } from '../../../src/nest/common/crypto/apiKeyCrypto';
 import { AllowedFileTypesService } from '../../../src/nest/files/allowed-file-types.service';
@@ -518,6 +518,30 @@ describe('registerUser — OIDC-only / registration-disabled', () => {
     expect(result.error).toMatch(/password registration is disabled/i);
   });
 
+  it.each(['environment', 'legacy setting'])(
+    'AUTH-DB-033b: honors the SSO-only registration policy from the %s',
+    async (source) => {
+      vi.stubEnv('OIDC_ONLY', source === 'environment' ? 'true' : '');
+      try {
+        if (source === 'legacy setting') await appSetting('oidc_only', 'true');
+        await appSetting('oidc_issuer', 'https://sso.example.test');
+        await appSetting('oidc_client_id', 'test-client');
+
+        const credentials = { username: 'signup', email: 'signup@example.test', password: 'Secure123!' };
+        expect(await asLegacyResult(svc.registerUser(credentials))).toMatchObject({ status: 403 });
+        expect(await countRows(orm, Users, {})).toBe(0);
+
+        const invite = createInviteToken(testDb);
+        const invited = await asLegacyResult(svc.registerUser({ ...credentials, invite_token: invite.token }));
+        expect(invited).toMatchObject({ status: 403 });
+        expect(await countRows(orm, Users, {})).toBe(1);
+        expect(await findRow(orm, InviteTokens, { id: invite.id })).toMatchObject({ used_count: 0 });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('AUTH-DB-034: returns 403 when registration is disabled and no invite', async () => {
     createUser(testDb); // ensure userCount > 0
     await appSetting('allow_registration', 'false');
@@ -889,6 +913,15 @@ describe('getAppConfig', () => {
     await set.run('true');
     expect((await svc.getAppConfig(null)).place_shadow_enabled).toBe(true);
   });
+
+  it('AUTH-DB-052h: atlas_compare_enabled is on until an admin stores false', async () => {
+    createUser(testDb);
+    expect((await svc.getAppConfig(null)).atlas_compare_enabled).toBe(true);
+    await appSetting('atlas_compare_enabled', 'false');
+    expect((await svc.getAppConfig(null)).atlas_compare_enabled).toBe(false);
+    await appSetting('atlas_compare_enabled', 'true');
+    expect((await svc.getAppConfig(null)).atlas_compare_enabled).toBe(true);
+  });
 });
 
 describe('demoLogin', () => {
@@ -1028,6 +1061,107 @@ describe('loginUser — credential branches', () => {
   });
 });
 
+/** Enrols a passkey for the user; only its existence matters to the MFA policy. */
+async function addPasskey(userId: number, credentialId = 'configured-passkey'): Promise<void> {
+  const credentials = await createTestWebauthnCredentialsRepo(testDb);
+  await credentials.insertCredential({
+    user_id: userId,
+    credential_id: credentialId,
+    public_key: Buffer.from('public key placeholder'),
+    counter: 0,
+    transports: null,
+    device_type: null,
+    backed_up: 0,
+    name: null,
+    aaguid: null,
+  });
+}
+
+describe('loginUser with a passkey as the only second factor', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** require_mfa on and a passkey sign-in the login page can complete. */
+  async function requireMfaWithPasskeySignIn(): Promise<void> {
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    await appSetting('passkey_login', 'true');
+    await appSetting('require_mfa', 'true');
+  }
+
+  it('refuses the password alone when the policy is on and the passkey can sign in', async () => {
+    const { user, password } = createUser(testDb);
+    await addPasskey(user.id);
+    await requireMfaWithPasskeySignIn();
+
+    const result = await svc.loginUser({ email: user.email, password });
+
+    expect(result).toMatchObject({ auditUserId: user.id, auditAction: 'user.login_failed' });
+    expect(result.refusal?.getStatus()).toBe(403);
+    expect(result.refusal?.publicMessage).toBe('Two-factor authentication is required. Sign in with your passkey.');
+    expect(result.auditDetails).toMatchObject({ reason: 'passkey_required' });
+    expect(result.token).toBeUndefined();
+    expect((await readUser(orm, user.id)).login_count).toBe(0);
+  });
+
+  it('still answers a wrong password with the generic 401, so the passkey is not revealed', async () => {
+    const { user } = createUser(testDb);
+    await addPasskey(user.id);
+    await requireMfaWithPasskeySignIn();
+
+    const result = await svc.loginUser({ email: user.email, password: 'nope' });
+
+    expect(result).toMatchObject({ error: 'Invalid email or password', status: 401 });
+    expect(result.auditDetails).toMatchObject({ reason: 'wrong_password' });
+  });
+
+  it('keeps the password sign-in when the policy is off', async () => {
+    const { user, password } = createUser(testDb);
+    await addPasskey(user.id);
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    await appSetting('passkey_login', 'true');
+
+    const result = await svc.loginUser({ email: user.email, password });
+
+    expect(typeof result.token).toBe('string');
+    expect(result.auditAction).toBe('user.login');
+  });
+
+  it('lets the password in when passkey sign-in is switched off, like an account without a second factor', async () => {
+    // The passkey cannot sign in, so it does not count: the account takes the
+    // no-factor path and the policy guard sends it to MFA setup.
+    const { user, password } = createUser(testDb);
+    await addPasskey(user.id);
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    await appSetting('require_mfa', 'true');
+
+    const result = await svc.loginUser({ email: user.email, password });
+
+    expect(typeof result.token).toBe('string');
+  });
+
+  it('asks an account with TOTP and a passkey for its code as before', async () => {
+    const { user, password } = createUser(testDb);
+    await updateRows(orm, Users, { id: user.id }, { mfa_enabled: 1, mfa_secret: 'enc:JBSWY3DPEHPK3PXP' });
+    await addPasskey(user.id);
+    await requireMfaWithPasskeySignIn();
+
+    const result = await svc.loginUser({ email: user.email, password });
+
+    expect(result.mfa_required).toBe(true);
+    expect(typeof result.mfa_token).toBe('string');
+  });
+
+  it('lets an account without any second factor sign in, so it can still set one up', async () => {
+    const { user, password } = createUser(testDb);
+    await requireMfaWithPasskeySignIn();
+
+    const result = await svc.loginUser({ email: user.email, password });
+
+    expect(typeof result.token).toBe('string');
+  });
+});
+
 describe('getCurrentUser', () => {
   it('AUTH-DB-064: returns the stripped row with avatar_url; null for a missing id', async () => {
     const { user } = createUser(testDb);
@@ -1091,6 +1225,33 @@ describe('updateAppSettings', () => {
     const result = await asLegacyResult(svc.updateAppSettings(user.id, { require_mfa: true }));
     expect(result.status).toBe(400);
     expect(result.error).toMatch(/secure your own account/i);
+  });
+
+  it('AUTH-DB-072b: a passkey counts for the admin only while passkey sign-in can complete', async () => {
+    const { user } = createAdmin(testDb);
+    await addPasskey(user.id);
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    try {
+      // Passkey sign-in off: the passkey cannot sign in, so the admin has no second factor.
+      const refused = await asLegacyResult(svc.updateAppSettings(user.id, { require_mfa: true }));
+      expect(refused.status).toBe(400);
+      expect(refused.error).toMatch(/secure your own account/i);
+
+      // The same save switching passkey sign-in on makes the passkey count.
+      const allowed = await asLegacyResult(
+        svc.updateAppSettings(user.id, { require_mfa: true, passkey_login: 'true' }),
+      );
+      expect(allowed.success).toBe(true);
+
+      // Switching it off again while the policy stays on is refused.
+      const switchedOff = await asLegacyResult(
+        svc.updateAppSettings(user.id, { require_mfa: true, passkey_login: 'false' }),
+      );
+      expect(switchedOff.status).toBe(400);
+    } finally {
+      vi.unstubAllEnvs();
+      await deleteRows(orm, AppSettings, { key: { $in: ['require_mfa', 'passkey_login'] } });
+    }
   });
 
   it('AUTH-DB-073: require_mfa=true is allowed once the admin has MFA enabled', async () => {
@@ -1268,6 +1429,72 @@ describe('MFA success flows', () => {
 });
 
 describe('resetPassword', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('keeps recovery credentials unchanged when the policy requires the enrolled passkey', async () => {
+    const { user } = createUser(testDb);
+    await addPasskey(user.id);
+    const issued = await svc.requestPasswordReset(user.email, null);
+    expect(issued.reason).toBe('issued');
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    await appSetting('passkey_login', 'true');
+    await appSetting('require_mfa', 'true');
+    const before = await readUser(orm, user.id);
+
+    expect(
+      await asLegacyResult(svc.resetPassword({ token: issued.tokenForDelivery ?? '', new_password: 'Fresh123!' })),
+    ).toEqual({ error: 'Email recovery is unavailable for this account. Contact your administrator.', status: 403 });
+    expect(await readUser(orm, user.id)).toMatchObject({
+      password_hash: before.password_hash,
+      password_version: before.password_version,
+    });
+    expect(await findRow(orm, PasswordResetTokens, { user_id: user.id })).toMatchObject({ consumed_at: null });
+  });
+
+  it('resets by email under the policy while passkey sign-in is off', async () => {
+    const { user } = createUser(testDb);
+    await addPasskey(user.id);
+    const issued = await svc.requestPasswordReset(user.email, null);
+    vi.stubEnv('APP_URL', 'https://trek.example.org');
+    await appSetting('require_mfa', 'true');
+
+    const result = await asLegacyResult(
+      svc.resetPassword({ token: issued.tokenForDelivery ?? '', new_password: 'Fresh123!' }),
+    );
+
+    expect(result).toMatchObject({ success: true, userId: user.id });
+  });
+
+  it('still resets a passkey account by email while the policy is off', async () => {
+    const { user } = createUser(testDb);
+    await addPasskey(user.id);
+    const issued = await svc.requestPasswordReset(user.email, null);
+
+    const result = await asLegacyResult(
+      svc.resetPassword({ token: issued.tokenForDelivery ?? '', new_password: 'Fresh123!' }),
+    );
+
+    expect(result).toMatchObject({ success: true, userId: user.id });
+  });
+
+  it('asks an account with TOTP and a passkey for its code under the policy instead of refusing', async () => {
+    const { user } = createUser(testDb);
+    const secret = authenticator.generateSecret();
+    await updateRows(orm, Users, { id: user.id }, { mfa_enabled: 1, mfa_secret: 'enc:' + secret });
+    await addPasskey(user.id);
+    const issued = await svc.requestPasswordReset(user.email, null);
+    await appSetting('require_mfa', 'true');
+    const token = issued.tokenForDelivery ?? '';
+
+    expect(await svc.resetPassword({ token, new_password: 'Fresh123!' })).toEqual({ mfa_required: true, status: 200 });
+    const done = await asLegacyResult(
+      svc.resetPassword({ token, new_password: 'Fresh123!', mfa_code: authenticator.generate(secret) }),
+    );
+    expect(done).toMatchObject({ success: true, userId: user.id });
+  });
+
   it('AUTH-DB-082: consumes an issued token, bumps password_version and burns sibling tokens', async () => {
     const { user } = createUser(testDb);
     const issued = await svc.requestPasswordReset(user.email, '1.2.3.4');

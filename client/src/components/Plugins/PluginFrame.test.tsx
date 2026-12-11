@@ -1,4 +1,4 @@
-// FE-PLUGINS-FRAME-001 to 061
+// FE-PLUGINS-FRAME-001 to 063
 import { render, cleanup, waitFor, fireEvent, screen, act } from '@testing-library/react';
 import PluginFrame from './PluginFrame';
 import { usePluginStore } from '../../store/pluginStore';
@@ -364,6 +364,22 @@ describe('PluginFrame', () => {
         requestId: 'g2',
         position: { lat: 52.5, lng: 13.4, accuracy: 9, timestamp: 1234 },
       });
+    });
+
+    it('FE-PLUGINS-FRAME-062: a pending get completes for the same document after a host settings update', () => {
+      const pending: { complete?: (position: unknown) => void } = {};
+      geo.getCurrentPosition.mockImplementation((complete: (position: unknown) => void) => { pending.complete = complete; });
+      const { iframe, posted, rerender } = mount(true);
+      fromFrame(iframe, { type: 'trek:geolocation', requestId: 'pending' });
+
+      host.settings = { ...DEFAULT_SETTINGS, distance_unit: 'imperial' };
+      rerender(<PluginFrame pluginId="demo" />);
+      pending.complete?.({
+        coords: { latitude: 0, longitude: 0, altitude: null, accuracy: 10, altitudeAccuracy: null, heading: null, speed: null },
+        timestamp: 1234,
+      });
+
+      expect(answerFor(posted, 'pending')).toMatchObject({ position: { lat: 0, lng: 0, accuracy: 10 } });
     });
 
     it('FE-PLUGINS-FRAME-017: watch streams updates and the GPS watch dies with the frame', () => {
@@ -992,5 +1008,21 @@ describe('PluginFrame visibility and mobile suspend', () => {
     expect(container.querySelector('iframe')).toBeNull();
     fire(true);
     expect(container.querySelector('iframe')).toBeTruthy();
+  });
+
+  it('FE-PLUGINS-FRAME-063: a lazy frame without a window at mount still gets its requests answered', async () => {
+    const realGet = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')?.get;
+    if (!realGet) throw new Error('jsdom has no contentWindow getter');
+    const early = vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue(null);
+    const { container } = render(<PluginFrame pluginId="demo" />);
+    early.mockImplementation(function (this: HTMLIFrameElement) {
+      return realGet.call(this) as Window | null;
+    });
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const posted: unknown[] = [];
+    (iframe.contentWindow as unknown as { postMessage: (m: unknown) => void }).postMessage = (m: unknown) => posted.push(m);
+    fromFrame(iframe, { type: 'trek:invoke', requestId: 'r63', sub: '/status', method: 'GET' });
+    await waitFor(() => expect(posted.some((m) => (m as { requestId?: string }).requestId === 'r63')).toBe(true));
+    early.mockRestore();
   });
 });

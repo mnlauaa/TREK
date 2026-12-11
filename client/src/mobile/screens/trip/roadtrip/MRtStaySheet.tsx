@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRight, Minus, Plus } from 'lucide-react'
+import { AlertTriangle, Clock3, Minus, Plus } from 'lucide-react'
 import MSheet from '../../../components/MSheet'
 import MChip from '../../../components/MChip'
 import { NumericInput } from '../../../../components/shared/NumericInput'
@@ -14,8 +14,9 @@ import { useLeaveMode, type LeaveMode } from '../../../../components/Roadtrip/us
 import {
   STAY_MAX as MAX, STAY_PRESETS as PRESETS, STAY_STEP as STEP, clampStay as clampMinutes, useStayDraft,
 } from '../../../../components/Roadtrip/useStayDraft'
-import { FormSheetHeader } from '../sheets/PlSheetChrome'
-import { INNER_CLS, displayTime } from '../sheets/MTripSheetUi'
+import { FormSheetBody, FormSheetFooter, FormSheetHeader, FormSheetSection } from '../sheets/PlSheetChrome'
+import { displayTime } from '../sheets/MTripSheetUi'
+import { ITINERARY_TIME_CHIP } from '../MItineraryBookingCard'
 
 /** What the chain hands over when a stop's stay is tapped. */
 interface RtStaySheetPayload {
@@ -50,7 +51,7 @@ interface RtStaySheetPayload {
  *    first time a rule changed.
  */
 export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
   const open = shell.sheet?.id === 'rtstay'
   const payload = (shell.sheet?.payload ?? {}) as RtStaySheetPayload
   const is12h = useSettingsStore(s => s.settings.time_format) === '12h'
@@ -76,12 +77,15 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
    * routing round, for the same day. A place planned on several days has an arrival per
    * day, and the stage is the day the tap came from.
    */
-  const stage = stageOf(planner.roadtripRoutes.days, planner.selectedDayId)
+  const stages = planner.roadtripRoutes.days
+  const stage = stageOf(stages, stop?.dayId ?? planner.selectedDayId)
   const stopPlaceId = stop?.placeId
   // The visit itself when the stop sheet named it, read off the same stage: its end time
   // decides whether there is a stay to choose here at all.
-  const located = stage && stop?.assignmentId != null ? locateStop([stage], stop.assignmentId) : null
-  const itineraryArrival = payload.fromItinerary ? payload.arrival ?? null : undefined
+  const located = !stop?.fromItinerary && stop?.assignmentId != null
+    ? locateStop(stages, stop.assignmentId, stage?.dayId)
+    : null
+  const itineraryArrival = stop?.fromItinerary ? stop.arrival ?? null : undefined
   const arrival = useMemo(() => {
     if (itineraryArrival !== undefined) return itineraryArrival
     if (located) return located.entry?.arrival ?? null
@@ -104,7 +108,7 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
     if (!open) return
     setMinutes(clampMinutes(payload.minutes ?? 0))
     setSaving(false)
-  }, [open, payload.placeId, payload.minutes, setMinutes, setSaving])
+  }, [open, payload.placeId, payload.assignmentId, payload.minutes, setMinutes, setSaving])
 
 
   const leave = useLeaveMode(located && {
@@ -122,6 +126,8 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
    * Reopening 'rtstop' is the point of the save: the times that just moved are shown
    * there, in the chain's own reading, so the change lands where it was asked for.
    * Closing without saving deliberately does not reopen it: nothing moved.
+   *
+   * A rejected write leaves the draft visible so it can be retried.
    */
   const save = async () => {
     const placeId = stop?.placeId
@@ -129,7 +135,7 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
     const value = minutes
     setSaving(true)
     try {
-      await planner.setRoadtripStay(placeId, value, payload.assignmentId)
+      if (await planner.setRoadtripStay(placeId, value, stop?.assignmentId) === false) return
       // 'rtstop' is located by day and assignment, not by place: spreading this sheet's own
       // payload into it opened a sheet that resolved to nothing, drew nothing, and still
       // counted as open, which blocks the day swipe until something else closes it.
@@ -147,15 +153,15 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
   }
 
   const stepCls =
-    'flex h-11 w-11 flex-none items-center justify-center rounded-full border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] text-m-ink disabled:opacity-35'
-  const captionCls = 'font-geist text-[0.5625rem] font-bold uppercase tracking-[.09em] text-m-faint'
+    'grid size-11 shrink-0 place-items-center rounded-full border border-m-rowbr bg-m-sheetop text-m-ink disabled:opacity-35'
 
   return (
     <MSheet
       open={open && !!stop}
       onClose={shell.closeSheet}
       variant="bottom"
-      material="glass"
+      className="m-roadtrip-sheet"
+      form
       // Named for what it holds: a stop left at a set time has no stay to add.
       ariaLabel={leave.until ? t('roadtrip.stop.stay') : t('roadtrip.stay.add')}
     >
@@ -165,121 +171,108 @@ export default function MRtStaySheet({ planner, shell }: MTripSheetsProps) {
       {stop && !leave.until && (
         <>
           <FormSheetHeader
+            icon={Clock3}
             title={t('roadtrip.stay.add')}
+            subtitle={stop.name}
             onClose={shell.closeSheet}
             closeLabel={t('common.close')}
           />
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-1">
-            {stop.name && (
-              <div className="truncate text-[0.875rem] font-semibold text-m-ink">{stop.name}</div>
+          <FormSheetBody className="space-y-3">
+            {!onVisit && (
+              <p className="text-caption text-m-muted">{t('mobileTrip.rtStayScope')}</p>
             )}
-            {stop.assignmentId == null && <div className="mt-[3px] font-geist text-[0.65625rem] leading-snug text-m-faint">
-              {t('mobileTrip.rtStayScope')}
-            </div>}
 
-            {/* The number, the way a timer shows one, with minus and plus either side so a
-                value can be nudged without a control to aim at. */}
-            <div className="mt-[18px] flex items-center justify-center gap-5">
-              <button
-                type="button"
-                onClick={() => nudge(-STEP)}
-                disabled={!canEdit || saving || minutes <= 0}
-                aria-label={t('mobileTrip.rtStayLess', { count: STEP })}
-                className={stepCls}
-              >
-                <Minus size={17} strokeWidth={2.2} aria-hidden="true" />
-              </button>
-              <div className="flex min-w-[6rem] flex-col items-center">
-                <NumericInput
-                  aria-label={`${t('roadtrip.stop.stayShort')} (${t('roadtrip.limit.minutes')})`}
-                  className="w-[8rem] rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] px-2 py-1 text-center text-[2rem] font-extrabold leading-none tabular-nums text-m-ink"
-                  value={minutes}
-                  onValueChange={next => setMinutes(clampMinutes(Number(next)))}
-                  readOnly={!canEdit}
-                  disabled={saving}
-                />
-                <span className="mt-[7px] font-geist text-[0.625rem] font-bold uppercase tracking-[.09em] text-m-faint">
-                  {t('roadtrip.stay.custom')}
-                </span>
+            <FormSheetSection>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => nudge(-STEP)}
+                  disabled={!canEdit || saving || minutes <= 0}
+                  aria-label={t('mobileTrip.rtStayLess', { count: STEP })}
+                  className={stepCls}
+                >
+                  <Minus size={17} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+                <div className="flex min-w-0 flex-col items-center">
+                  <NumericInput
+                    aria-label={`${t('roadtrip.stop.stayShort')} (${t('roadtrip.limit.minutes')})`}
+                    className="w-24 rounded-xl border border-m-rowbr bg-m-ic px-2 py-1 text-center text-title font-semibold leading-none tabular-nums text-m-ink"
+                    value={minutes}
+                    onValueChange={next => setMinutes(clampMinutes(Number(next)))}
+                    readOnly={!canEdit}
+                    disabled={saving}
+                  />
+                  <span className="mt-1 text-caption text-m-muted">
+                    {t('roadtrip.stay.custom')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => nudge(STEP)}
+                  disabled={!canEdit || saving || minutes >= MAX}
+                  aria-label={t('mobileTrip.rtStayMore', { count: STEP })}
+                  className={stepCls}
+                >
+                  <Plus size={17} strokeWidth={2.2} aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => nudge(STEP)}
-                disabled={!canEdit || saving || minutes >= MAX}
-                aria-label={t('mobileTrip.rtStayMore', { count: STEP })}
-                className={stepCls}
-              >
-                <Plus size={17} strokeWidth={2.2} aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* The eight usual answers. Read as durations rather than as raw minutes: a
-                tile saying 480 is a number to work out, one saying 8 h is an answer. */}
-            {canEdit && (
-              <div className="mt-[18px] grid grid-cols-4 gap-[7px]">
-                {PRESETS.map(value => (
-                  <MChip
-                    key={value}
-                    active={minutes === value}
-                    onClick={() => setMinutes(value)}
-                    className="h-11 w-full justify-center tabular-nums"
-                  >
-                    {formatDurationShort(value * 60)}
-                  </MChip>
-                ))}
-              </div>
-            )}
+              {canEdit && (
+                <fieldset disabled={saving} className="mt-3 grid grid-cols-4 gap-1.5 border-t border-m-rowbr pt-3">
+                  {PRESETS.map(value => (
+                    <MChip
+                      key={value}
+                      active={minutes === value}
+                      pressable
+                      onClick={() => setMinutes(value)}
+                      className={`min-h-11 w-full justify-center !rounded-xl !px-1 text-center leading-tight tabular-nums ${minutes === value ? '' : '!bg-m-sheetop'}`}
+                    >
+                      {value > 60 && value % 60 !== 0
+                        ? `${new Intl.NumberFormat(locale).format(value / 60)} h`
+                        : formatDurationShort(value * 60)}
+                    </MChip>
+                  ))}
+                </fieldset>
+              )}
+            </FormSheetSection>
 
             {/* Arrival, arrow, new departure. Only this stop's own two ends. */}
             {preview && (
-              <div className={`mt-[18px] flex items-center justify-center gap-4 rounded-[16px] px-3 py-[11px] ${INNER_CLS}`}>
-                <span className="flex flex-col items-center gap-[2px]">
-                  <span className={captionCls}>{t('roadtrip.stay.arrive')}</span>
-                  <span dir="ltr" className="text-[0.875rem] font-bold tabular-nums text-m-muted">
-                    {preview.arrive}
-                  </span>
-                </span>
-                <ArrowRight size={14} strokeWidth={2} className="mt-[11px] flex-none text-m-faint" aria-hidden="true" />
-                <span className="flex flex-col items-center gap-[2px]">
-                  <span className={captionCls}>{t('roadtrip.stay.leave')}</span>
-                  <span dir="ltr" className="text-[0.875rem] font-bold tabular-nums text-m-ink">
-                    {preview.leave}
-                    {preview.carry > 0 && (
-                      <span className="ms-[3px]">
-                        {`+${preview.carry}`}
-                        <span className="sr-only">{` ${t('roadtrip.warn.overnight')}`}</span>
-                      </span>
-                    )}
-                  </span>
-                </span>
-              </div>
+              <StayClocks arrival={preview.arrive} departure={preview.leave} carry={preview.carry} />
             )}
-          </div>
+          </FormSheetBody>
 
-          <div className="flex flex-none items-center gap-2 border-t border-[color:var(--m-rowbr)] px-[18px] pb-4 pt-3">
-            {/* Clearing is the same write as setting one, so it only fills the number in;
-                the save below is still the one way anything is written. */}
-            <button
-              type="button"
-              onClick={() => setMinutes(0)}
-              disabled={!canEdit || saving || minutes === 0}
-              className="inline-flex h-11 items-center rounded-full px-3 text-[0.8125rem] font-semibold text-[color:var(--m-st-danger)] disabled:opacity-40"
-            >
-              {t('roadtrip.stay.none')}
-            </button>
-            <button
-              type="button"
-              onClick={() => { void save() }}
-              disabled={!canEdit || saving}
-              className="ms-auto inline-flex h-11 items-center rounded-full bg-m-act px-[18px] text-[0.8125rem] font-semibold text-m-actfg disabled:opacity-40"
-            >
-              {t('common.save')}
-            </button>
-          </div>
+          <FormSheetFooter onCancel={() => setMinutes(0)} cancelLabel={t('roadtrip.stay.none')}
+            cancelDisabled={!canEdit || saving || minutes === 0} onSubmit={() => void save()}
+            submitLabel={t('common.save')} submitDisabled={!canEdit || saving} />
         </>
       )}
     </MSheet>
+  )
+}
+
+function StayClocks({ arrival, departure, carry = 0 }: { arrival: string; departure: string; carry?: number }) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-[14px] border border-m-rowbr bg-m-sheetop px-3 py-2.5">
+      <div className="min-w-0">
+        <p className="text-caption text-m-muted">{t('roadtrip.stay.arrive')}</p>
+        <span dir="ltr" className={`mt-1 inline-block tabular-nums text-m-ink ${ITINERARY_TIME_CHIP}`}>{arrival}</span>
+      </div>
+      <span className="relative min-w-4 flex-1 self-center border-t border-current text-m-muted after:absolute after:-end-px after:-top-[4px] after:size-2 after:rotate-45 after:border-e after:border-t after:border-current rtl:after:-rotate-45" aria-hidden />
+      <div className="min-w-0 text-end">
+        <p className="text-caption text-m-muted">{t('roadtrip.stay.leave')}</p>
+        <span dir="ltr" className={`mt-1 inline-block tabular-nums text-m-ink ${ITINERARY_TIME_CHIP}`}>
+          {departure}
+          {carry > 0 && (
+            <span className="ms-0.5">
+              {`+${carry}`}
+              <span className="sr-only">{` ${t('roadtrip.warn.overnight')}`}</span>
+            </span>
+          )}
+        </span>
+      </div>
+    </div>
   )
 }
 
@@ -299,52 +292,41 @@ function RtLeaveTime({ name, leave, arrival, departure, onClose }: {
   const { t, locale } = useTranslation()
   const timeFormat = useSettingsStore(s => s.settings.time_format) || '24h'
   const until = displayTime(leave.until, locale, timeFormat)
-  const captionCls = 'font-geist text-[0.5625rem] font-bold uppercase tracking-[.09em] text-m-faint'
   return (
     <>
-      <FormSheetHeader title={t('roadtrip.stop.stay')} onClose={onClose} closeLabel={t('common.close')} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-1">
-        {name && <div className="truncate text-[0.875rem] font-semibold text-m-ink">{name}</div>}
-        <div className="mt-[18px] text-center text-[2.5rem] font-extrabold leading-none tabular-nums text-m-ink">
-          {leave.minutes === null ? t('roadtrip.stay.until', { time: until }) : formatDurationShort(leave.minutes * 60)}
-        </div>
-        {/* What the drive actually does, as the desktop dialog says it: reached too late it
-            leaves on arrival, with the travel hours over first it goes on in the morning. */}
-        {leave.missedBy !== null ? (
-          <div className="mt-[10px] flex items-center justify-center gap-1.5 text-center text-[0.8125rem] font-medium leading-snug text-[color:var(--m-st-pending)]">
-            <AlertTriangle size={14} strokeWidth={2} className="flex-none" aria-hidden="true" />
-            {t('roadtrip.warn.missedLeave', { count: leave.missedBy })}
+      <FormSheetHeader icon={Clock3} title={t('roadtrip.stop.stay')} subtitle={name} onClose={onClose} closeLabel={t('common.close')} />
+      <FormSheetBody className="space-y-3">
+        <FormSheetSection>
+          <div className="text-title font-semibold leading-tight tabular-nums text-m-ink">
+            {leave.minutes === null ? t('roadtrip.stay.until', { time: until }) : formatDurationShort(leave.minutes * 60)}
           </div>
-        ) : (
-          <div className="mt-[10px] text-center text-[0.8125rem] leading-snug text-m-muted">
-            {t(leave.dayEndsFirst ? 'roadtrip.stay.dayEndsFirst' : 'roadtrip.stay.leavesAt', { time: until })}
-          </div>
-        )}
+          {/* What the drive actually does, as the desktop dialog says it: reached too late it
+              leaves on arrival, with the travel hours over first it goes on in the morning. */}
+          {leave.missedBy !== null ? (
+            <div className="mt-2 flex items-start gap-1.5 text-control text-m-muted">
+              <AlertTriangle size={14} strokeWidth={2} className="mt-px shrink-0 text-[color:var(--m-st-pending)]" aria-hidden="true" />
+              {t('roadtrip.warn.missedLeave', { count: leave.missedBy })}
+            </div>
+          ) : (
+            <p className="mt-2 text-control text-m-muted">
+              {t(leave.dayEndsFirst ? 'roadtrip.stay.dayEndsFirst' : 'roadtrip.stay.leavesAt', { time: until })}
+            </p>
+          )}
+        </FormSheetSection>
         {arrival && !leave.dayEndsFirst && (
-          <div className={`mt-[18px] flex items-center justify-center gap-4 rounded-[16px] px-3 py-[11px] ${INNER_CLS}`}>
-            <span className="flex flex-col items-center gap-[2px]">
-              <span className={captionCls}>{t('roadtrip.stay.arrive')}</span>
-              <span dir="ltr" className="text-[0.875rem] font-bold tabular-nums text-m-muted">
-                {displayTime(arrival, locale, timeFormat)}
-              </span>
-            </span>
-            <ArrowRight size={14} strokeWidth={2} className="mt-[11px] flex-none text-m-faint" aria-hidden="true" />
-            <span className="flex flex-col items-center gap-[2px]">
-              <span className={captionCls}>{t('roadtrip.stay.leave')}</span>
-              <span dir="ltr" className="text-[0.875rem] font-bold tabular-nums text-m-ink">
-                {displayTime(departure ?? leave.until, locale, timeFormat)}
-              </span>
-            </span>
-          </div>
+          <StayClocks
+            arrival={displayTime(arrival, locale, timeFormat)}
+            departure={displayTime(departure ?? leave.until, locale, timeFormat)}
+          />
         )}
-      </div>
+      </FormSheetBody>
       {leave.remove && (
-        <div className="flex flex-none items-center gap-2 border-t border-[color:var(--m-rowbr)] px-[18px] pb-4 pt-3">
+        <div className="flex flex-none items-center gap-2 px-[18px] pb-4 pt-2">
           <button
             type="button"
             onClick={() => { void leave.remove?.() }}
             disabled={leave.removing}
-            className="ms-auto inline-flex h-11 items-center rounded-full bg-m-act px-[18px] text-[0.8125rem] font-semibold text-m-actfg disabled:opacity-40"
+            className="ms-auto inline-flex min-h-11 items-center rounded-full bg-m-act px-5 text-control font-semibold text-m-actfg disabled:opacity-40"
           >
             {t('roadtrip.stay.clearLeave')}
           </button>

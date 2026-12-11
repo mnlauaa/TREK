@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTranslation } from '../../i18n'
 import { useElementSize } from '../../hooks/useElementSize'
 import { useElementRect } from '../../hooks/useElementRect'
@@ -10,14 +10,18 @@ import { useToast } from '../../components/shared/Toast'
 import { collectionsApi } from '../../api/collections'
 import { downloadCollectionFile, downloadCollectionGpx, downloadCollectionKml, type CollectionExportFormat } from '../../components/Collections/collectionFile'
 import { getApiErrorMessage } from '../../types'
+import { PLACES_SAVED, placesPath } from '../../utils/placesRoutes'
+import { carryKey, type CopyCarry, type CopyCarryOptions } from '../../components/Collections/useTripCopyPicker'
+import { useLibraryCount } from '../../components/Collections/useLibraryCount'
 import { canAddToCollection, canRemoveFromCollection, collectionRoleOf } from '../../utils/collectionAccess'
 import { addListener, removeListener } from '../../api/websocket'
 import { useCollectionStore, ALL_SAVED } from '../../store/collectionStore'
+import { copiesOf, distinctPlaces } from '../../store/collectionUnion'
 import type { ActiveCollectionId } from '../../store/collectionStore'
 import { categoriesApi } from '../../api/client'
 import type { Collection, CollectionStatus, CollectionFile } from '@trek/shared'
 import type { Category, Place } from '../../types'
-import { filterPlaces, sortPlaces, statusCounts, mappablePlaces, presentCategories, presentLabels } from './collectionsModel'
+import { filterPlaces, sortPlaces, statusCounts, distinctStatusCounts, mappablePlaces, presentCategories, presentLabels } from './collectionsModel'
 import type { CollectionLabelUpdateRequest } from '@trek/shared'
 
 /** Quiet time after the last collections:* event before the page reloads. */
@@ -27,13 +31,15 @@ const WS_RELOAD_SETTLE_MS = 400
  * Collections page logic — owns the page-local UI state (new/edit-list forms,
  * mobile rail drawer), pulls the collection store, wires the WebSocket live sync
  * (incl. collections:deleted clearing the active list) and keeps the route param
- * (/collections/:id) in sync with the active list. CollectionsPage stays a pure
+ * (/places/:id) in sync with the active list. CollectionsPage stays a pure
  * wiring container around the rail + toolbar + view JSX.
  */
-export function useCollections() {
+export function useCollections({ placeLinkState }: { placeLinkState?: unknown } = {}) {
   const { t, language } = useTranslation()
   const navigate = useNavigate()
   const { id: routeId } = useParams<{ id: string }>()
+  // /places is the overview of every place (PLC-07); the lists live below it.
+  const isLibraryRoute = useMatch({ path: '/places', end: true }) != null;
   const toast = useToast()
 
   const dm = useSettingsStore(s => s.settings.dark_mode)
@@ -66,7 +72,7 @@ export function useCollections() {
     loadAll, setActive, refreshActive, loadCollection,
     deleteCollection,
     setStatus, updatePlace, uploadPlaceImage, ratePlace, deletePlace, deleteMany, copyToTrip, clearSelection,
-    moveToList, duplicateToList, setSelectedIds,
+    moveToList, duplicateToList, setSelectedIds, reorderPlaces,
     createLabel, updateLabel, deleteLabel, assignLabels,
     acceptInvite, declineInvite,
     setView, setStatusFilter, setCategoryFilter, setRatingFilter, setLabelFilter, setSortMode, setSearch, setSelectedPlaceId, setSelectMode, toggleSelect,
@@ -76,6 +82,7 @@ export function useCollections() {
   // The list editor modal: null = closed, 'new' = create, a Collection = edit it.
   const [editorTarget, setEditorTarget] = useState<Collection | 'new' | null>(null)
   const [confirmDeleteList, setConfirmDeleteList] = useState<number | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState<{ ids: number[]; lists: string[]; detailId: number | null; many: boolean } | null>(null)
   const [mobileRailOpen, setMobileRailOpen] = useState(false)
   const [showShare, setShowShare] = useState(false)
   const [showAddPlace, setShowAddPlace] = useState(false)
@@ -93,6 +100,9 @@ export function useCollections() {
   // that fails leaves it off, so an offline page never drops the route.
   const [listsLoaded, setListsLoaded] = useState(false)
   useEffect(() => { loadAll().then(() => setListsLoaded(true), () => setListsLoaded(false)) }, [])
+  // All places and All saved in the rail, each place once; read again when a list changes.
+  const libraryCount = useLibraryCount(collections);
+  const isLibrary = isLibraryRoute && libraryCount?.all !== 0;
 
   // Central admin-defined categories, for assigning a category to a saved place.
   const [categories, setCategories] = useState<Category[]>([])
@@ -116,7 +126,7 @@ export function useCollections() {
     return () => cancelAnimationFrame(raf)
   }, [view, isWide])
 
-  // The invite notification links to /collections/:id, a list the invitee
+  // The invite notification links to /collections/:id (now /places/:id), a list the invitee
   // cannot read before they accept (#2645). When the route is such an invite
   // the page offers it instead of opening the list, and lists it first.
   const routeInvite = useMemo(() => {
@@ -129,8 +139,8 @@ export function useCollections() {
     [routeInvite, incomingInvites],
   )
 
-  // Keep the active list in sync with the URL (/collections/:id, or the
-  // "All saved" union at /collections). A pending invite on the route shows
+  // Keep the active list in sync with the URL (/places/:id, or the
+  // "All saved" union at /places/saved and behind the overview at /places). A pending invite on the route shows
   // the union behind its card.
   useEffect(() => {
     const next: ActiveCollectionId = routeId && !routeInvite ? Number(routeId) : ALL_SAVED
@@ -149,10 +159,10 @@ export function useCollections() {
     const id = Number(routeId)
     if (Number.isNaN(id)) return
     if (collections.some(l => l.id === id) || incomingInvites.some(inv => inv.collection_id === id)) return
-    navigate('/collections', { replace: true })
+    navigate(PLACES_SAVED, { replace: true })
   }, [listsLoaded, loading, routeId, collections, incomingInvites, navigate])
 
-  // A link to one saved place (/collections/:id?place=<id>, the assistant's
+  // A link to one saved place (/places/:id?place=<id>, the assistant's
   // "Open in Collections") opens it once the list on the route holds it, and
   // then drops the param, so a reload or the back button does not reopen it.
   // A list that has loaded without the place (deleted or moved since) drops
@@ -169,8 +179,8 @@ export function useCollections() {
       const next = new URLSearchParams(prev)
       next.delete('place')
       return next
-    }, { replace: true })
-  }, [linkedPlaceId, placesLoading, activeId, routeId, places, setSelectedPlaceId, setSearchParams])
+    }, { replace: true, ...(placeLinkState == null ? {} : { state: placeLinkState }) })
+  }, [linkedPlaceId, placesLoading, activeId, routeId, places, setSelectedPlaceId, setSearchParams, placeLinkState])
 
   // Live sync via WebSocket. collections:deleted / :removed must bounce a member
   // off a list that was removed (or that they were kicked from) under them.
@@ -181,7 +191,7 @@ export function useCollections() {
     if (!msg.type?.startsWith('collections:')) return
     if (msg.type === 'collections:deleted' || msg.type === 'collections:removed') {
       if (msg.collectionId != null && activeId === msg.collectionId) {
-        navigate('/collections')
+        navigate(PLACES_SAVED)
       }
       loadAll()
       return
@@ -219,15 +229,35 @@ export function useCollections() {
     [collections, activeId],
   )
   const isAllSaved = activeId === ALL_SAVED
+  // All saved shows a place kept in several lists once; a single list shows its own.
+  const shownPlaces = useMemo(() => (isAllSaved ? distinctPlaces(places) : places), [isAllSaved, places])
+  // Each saved place with all its copies, so an action on the one row reaches every list.
+  const copies = useMemo(() => copiesOf(places), [places])
+  const withCopies = useCallback(
+    (ids: number[]) => (isAllSaved ? [...new Set(ids.flatMap(id => copies.get(id) ?? [id]))] : ids),
+    [isAllSaved, copies],
+  )
   const isOwner = activeCollection?.is_owner ?? false
 
   // The current user's permission on the active list drives what the UI offers.
-  // "All saved" spans many lists (each enforced per-place on the server), so it
-  // stays permissive on the client; a viewer of a shared list loses add/edit/delete.
+  // All saved spans several lists; destructive actions use each copy's own role.
   const currentUserId = useAuthStore(s => s.user?.id)
   const myRole = useMemo(() => collectionRoleOf(isOwner, members, currentUserId), [isOwner, members, currentUserId])
   const canEdit = isAllSaved || myRole === 'owner' || myRole === 'admin' || myRole === 'editor'
-  const canDelete = isAllSaved || canRemoveFromCollection(myRole)
+  const placesById = useMemo(() => new Map(places.map(p => [p.id, p])), [places])
+  const listsById = useMemo(() => new Map(collections.map(list => [list.id, list])), [collections])
+  const canRemoveCopy = useCallback((id: number) => {
+    const place = placesById.get(id)
+    const list = place && listsById.get(place.collection_id)
+    return !!list && canRemoveFromCollection(
+      collectionRoleOf(list.is_owner === true, (list.members ?? []).filter(member => member.status === 'accepted'), currentUserId),
+    )
+  }, [placesById, listsById, currentUserId])
+  const removeTargets = selectedPlaceId === null ? selectedIds : [selectedPlaceId]
+  const canRemoveFromAll = removeTargets.length > 0
+    ? withCopies(removeTargets).some(canRemoveCopy)
+    : places.some(place => canRemoveCopy(place.id))
+  const canDelete = isAllSaved ? canRemoveFromAll : canRemoveFromCollection(myRole)
 
   // Sharing is offered on any real (non "All saved") list the user can see. The
   // badge counts everyone but the owner — accepted collaborators + pending invites.
@@ -250,14 +280,25 @@ export function useCollections() {
   const sharedLists = useMemo(() => collections.filter(c => c.is_owner === false), [collections])
 
   // Labels are per-collection, so never apply them on the "All saved" union.
-  const visiblePlaces = useMemo(
-    () => sortPlaces(filterPlaces(places, statusFilter, search, categoryFilter, isAllSaved ? [] : labelFilter, ratingFilter), sortMode),
-    [places, statusFilter, search, categoryFilter, isAllSaved, labelFilter, ratingFilter, sortMode],
-  )
+  // In All saved the filters look at every copy first, so a place shows with the copy that matches.
+  const visiblePlaces = useMemo(() => {
+    const matching = filterPlaces(places, statusFilter, search, categoryFilter, isAllSaved ? [] : labelFilter, ratingFilter)
+    return sortPlaces(isAllSaved ? distinctPlaces(matching) : matching, sortMode)
+  }, [places, statusFilter, search, categoryFilter, isAllSaved, labelFilter, ratingFilter, sortMode])
+  // The list's own order can be dragged (#1457) only while every place of it is on
+  // screen in that order: a single list, its own sort, no search or filter hiding
+  // places, edit rights, not mid selection. With a filter on, the list says why not.
+  const orderShown = typeof activeId === 'number' && sortMode === 'default' && canEdit && !selectMode
+  const orderFiltered = !!search.trim() || statusFilter !== 'all' || categoryFilter !== 'all' || ratingFilter !== 'all' || labelFilter.length > 0
+  const reorderEnabled = orderShown && !orderFiltered
+  const reorderBlocked = orderShown && orderFiltered
+  const commitOrder = useCallback((orderedIds: number[]) => {
+    reorderPlaces(orderedIds).catch((err: unknown) => toast.error(getApiErrorMessage(err, t('common.error'))))
+  }, [reorderPlaces, toast, t])
   // Categories actually present in this list, for the category filter dropdown.
-  const categoryOptions = useMemo(() => presentCategories(places), [places])
+  const categoryOptions = useMemo(() => presentCategories(shownPlaces), [shownPlaces])
   // The active list's labels (with per-label counts) for the filter + manager.
-  const labelOptions = useMemo(() => presentLabels(labels, places), [labels, places])
+  const labelOptions = useMemo(() => presentLabels(labels, shownPlaces), [labels, shownPlaces])
   // Stable reference so the map doesn't tear down + rebuild every marker on each
   // unrelated re-render (which would swallow marker clicks mid-rebuild).
   const mappable = useMemo(() => mappablePlaces(visiblePlaces), [visiblePlaces])
@@ -265,22 +306,24 @@ export function useCollections() {
   // hangs off this rather than off `mappable`: a label with no places left the
   // filtered set empty, which tore the map out and reflowed the page to full
   // width. The filter should empty the map, not remove it.
-  const hasMappable = useMemo(() => mappablePlaces(places).length > 0, [places])
-  const counts = useMemo(() => statusCounts(places), [places])
+  const hasMappable = useMemo(() => mappablePlaces(shownPlaces).length > 0, [shownPlaces])
+  const counts = useMemo(() => (isAllSaved ? distinctStatusCounts(places) : statusCounts(places)), [isAllSaved, places])
 
   // ── Handlers ────────────────────────────────────────────────────────
-  const handleSelectList = useCallback((id: ActiveCollectionId) => {
+  const handleSelectList = useCallback((id: ActiveCollectionId | 'library') => {
     setMobileRailOpen(false)
-    navigate(id === ALL_SAVED || id === null ? '/collections' : `/collections/${id}`)
+    navigate(placesPath(id === 'library' ? 'library' : id === ALL_SAVED || id === null ? 'saved' : id))
   }, [navigate])
 
   // The editor modal owns its own form + create/update/upload calls; the hook
   // just opens it and navigates to a freshly created list.
   const handleEditorCreated = useCallback((id: number) => {
-    navigate(`/collections/${id}`)
+    navigate(placesPath(id))
   }, [navigate])
 
   const handlePlaceAdded = useCallback(() => { refreshActive() }, [refreshActive])
+  // The place sheet writes tags, notes and pictures past the store, and this tab hears no echo of it.
+  const handlePlaceChanged = useCallback(() => { void refreshActive() }, [refreshActive])
 
   /**
    * Download the active list as a file, in the format picked from the menu.
@@ -327,6 +370,8 @@ export function useCollections() {
     (gpx: string, fileName: string) => collectionsApi.readGpx({ gpx, file_name: fileName }),
     [],
   )
+  /** A KML or KMZ map read the same way (PLC-22): the server reads it, nothing is written yet. */
+  const handleReadMap = useCallback((file: File) => collectionsApi.readMap(file), [])
 
   /**
    * Read a chosen file and create the list it describes.
@@ -338,7 +383,7 @@ export function useCollections() {
     const result = await collectionsApi.importFile({ file, name })
     await loadAll()
     const created = result.collection as Collection
-    navigate(`/collections/${created.id}`)
+    navigate(placesPath(created.id))
     if (result.skipped > 0) {
       toast.info(t('collections.file.doneSkipped', { count: result.imported, skipped: result.skipped }))
     } else {
@@ -361,7 +406,7 @@ export function useCollections() {
     const duplicates = result.duplicates ?? 0
     await loadAll()
     if (activeId === collectionId) refreshActive()
-    else navigate(`/collections/${collectionId}`)
+    else navigate(placesPath(collectionId))
     if (result.imported === 0 && duplicates > 0) {
       toast.info(t('collections.file.doneIntoNothing', { name }))
     } else if (duplicates > 0) {
@@ -380,7 +425,7 @@ export function useCollections() {
     setConfirmDeleteList(null)
     try {
       await deleteCollection(id)
-      if (activeId === id) navigate('/collections')
+      if (activeId === id) navigate(PLACES_SAVED)
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('common.error')))
     }
@@ -388,19 +433,52 @@ export function useCollections() {
 
   const handleStatusChange = useCallback(async (placeId: number, status: CollectionStatus) => {
     try {
-      await setStatus(placeId, status)
+      const ids = withCopies([placeId]).filter(id => {
+        if (!isAllSaved) return true
+        const place = placesById.get(id)
+        const list = place && listsById.get(place.collection_id)
+        return !!list && canAddToCollection(list, currentUserId)
+      })
+      await Promise.all(ids.map(id => setStatus(id, status)))
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('common.error')))
     }
-  }, [setStatus, toast, t])
+  }, [setStatus, withCopies, isAllSaved, placesById, listsById, currentUserId, toast, t])
 
-  const handleDeletePlace = useCallback(async (placeId: number) => {
+  const removePlaces = useCallback(async (ids: number[], detailId: number | null, many: boolean) => {
     try {
-      await deletePlace(placeId)
+      if (many) await deleteMany(ids)
+      else if (ids[0] !== undefined) await deletePlace(ids[0])
+      if (detailId !== null && ids.includes(detailId)) setSelectedPlaceId(null)
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('common.error')))
     }
-  }, [deletePlace, toast, t])
+  }, [deletePlace, deleteMany, setSelectedPlaceId, toast, t])
+
+  const requestRemove = useCallback(async (ids: number[], detailId: number | null, many: boolean) => {
+    if (ids.length === 0) return
+    if (!isAllSaved) {
+      await removePlaces(ids, detailId, many)
+      return
+    }
+    const allowed = withCopies(ids).filter(canRemoveCopy)
+    const countByList = new Map<number, number>()
+    for (const id of allowed) {
+      const place = placesById.get(id)
+      if (place) countByList.set(place.collection_id, (countByList.get(place.collection_id) ?? 0) + 1)
+    }
+    const lists = [...countByList].map(([listId, count]) => `${listsById.get(listId)?.name} (${count})`)
+    if (allowed.length > 0) setConfirmRemove({ ids: allowed, lists, detailId, many: many || allowed.length > 1 })
+  }, [isAllSaved, withCopies, canRemoveCopy, placesById, listsById, removePlaces])
+
+  const closeConfirmRemove = useCallback(() => setConfirmRemove(null), [])
+  const handleConfirmRemove = useCallback(async () => {
+    if (!confirmRemove) return
+    closeConfirmRemove()
+    await removePlaces(confirmRemove.ids, confirmRemove.detailId, confirmRemove.many)
+  }, [confirmRemove, closeConfirmRemove, removePlaces])
+
+  const handleDeletePlace = useCallback((placeId: number) => requestRemove([placeId], null, false), [requestRemove])
 
   const handleRatePlace = useCallback(async (placeId: number, rating: number | null) => {
     try {
@@ -410,14 +488,7 @@ export function useCollections() {
     }
   }, [ratePlace, toast, t])
 
-  const handleDeleteSelected = useCallback(async () => {
-    if (selectedIds.length === 0) return
-    try {
-      await deleteMany(selectedIds)
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, t('common.error')))
-    }
-  }, [selectedIds, deleteMany, toast, t])
+  const handleDeleteSelected = useCallback(() => requestRemove(selectedIds, null, true), [selectedIds, requestRemove])
 
   // Select-all toggles between every visible place and none.
   const allVisibleSelected = visiblePlaces.length > 0 && visiblePlaces.every(p => selectedIds.includes(p.id))
@@ -488,7 +559,7 @@ export function useCollections() {
   const handleAcceptInvite = useCallback(async (collectionId: number) => {
     try {
       await acceptInvite(collectionId)
-      navigate(`/collections/${collectionId}`)
+      navigate(placesPath(collectionId))
     } catch (err) {
       toast.error(getApiErrorMessage(err, t('common.error')))
     }
@@ -506,7 +577,7 @@ export function useCollections() {
   // the rail and close the share modal. Errors are surfaced inside the modal.
   const handleAfterLeave = useCallback(() => {
     setShowShare(false)
-    navigate('/collections')
+    navigate(PLACES_SAVED)
   }, [navigate])
 
   // ── Detail panel (re-pointed PlaceInspector in collection mode) ──────
@@ -536,9 +607,8 @@ export function useCollections() {
 
   const handleDetailRemove = useCallback(async () => {
     if (selectedPlaceId == null) return
-    await handleDeletePlace(selectedPlaceId)
-    setSelectedPlaceId(null)
-  }, [selectedPlaceId, handleDeletePlace, setSelectedPlaceId])
+    await requestRemove([selectedPlaceId], selectedPlaceId, false)
+  }, [selectedPlaceId, requestRemove])
 
   // ── Copy to trip ────────────────────────────────────────────────────
   const openCopyForSelectedPlace = useCallback(() => {
@@ -551,23 +621,49 @@ export function useCollections() {
 
   const closeCopy = useCallback(() => setCopyIds(null), [])
 
-  const handleCopyToTrip = useCallback(async (tripId: number) => {
+  // What the open place's view needs from the list, the same on desktop and phone.
+  const placeDetailProps = {
+    canEdit, canDelete, categories, labels,
+    onClose: handleCloseDetail,
+    onSetStatus: handleDetailStatus,
+    onSave: (patch: Parameters<typeof updatePlace>[1]) =>
+      selectedPlaceId == null ? Promise.resolve() : updatePlace(selectedPlaceId, patch),
+    onUploadImage: (file: File) => (selectedPlaceId == null ? Promise.resolve() : uploadPlaceImage(selectedPlaceId, file)),
+    onCopyToTrip: openCopyForSelectedPlace,
+    onRemove: handleDetailRemove,
+    onRate: (rating: number | null) => (selectedPlaceId == null ? undefined : handleRatePlace(selectedPlaceId, rating)),
+    onPlaceChanged: handlePlaceChanged,
+  }
+
+  // What the places about to be copied carry, so the picker can offer to take it along.
+  const copyCarryOptions = useMemo<CopyCarryOptions>(() => {
+    const picked = places.filter(p => (copyIds ?? []).includes(p.id))
+    // The list's tags first, then older tags kept on the places; one entry per name.
+    const tags = new Map<string, CopyCarryOptions['tags'][number]>()
+    const add = (key: string, name: string, color?: string | null) => { if (!tags.has(name.toLowerCase())) tags.set(name.toLowerCase(), { key, name, color }) }
+    for (const p of picked) for (const id of p.label_ids ?? []) { const l = labels.find(x => x.id === id); if (l) add(carryKey('label', l.id), l.name, l.color) }
+    for (const p of picked) for (const tag of p.tags ?? []) if (tag.id != null && tag.name) add(carryKey('tag', tag.id), tag.name, tag.color)
+    return { hasNotes: picked.some(p => !!p.notes?.trim()), tags: [...tags.values()] }
+  }, [places, copyIds, labels])
+
+  const handleCopyToTrip = useCallback(async (tripId: number, carry: CopyCarry = {}) => {
     const ids = copyIds ?? []
-    const res = await copyToTrip(tripId, ids)
+    const res = await copyToTrip(tripId, ids, undefined, carry)
     if (selectMode) clearSelection()
     return res
   }, [copyIds, copyToTrip, selectMode, clearSelection])
 
   return {
-    t, language, dark, navigate,
+    t, language, dark, navigate, isLibrary,
     isWide, heroRef: hero.ref, heroHeight: hero.height,
     listColRef: listCol.ref, listColRect: listCol.rect, mapColRef: mapCol.ref, mapColRect: mapCol.rect, categories,
     mapLocked, toggleMapLocked,
     // store data
-    collections, ownedLists, sharedLists, activeCollection, isAllSaved, isOwner,
-    myRole, canEdit, canDelete,
+    collections, ownedLists, sharedLists, activeCollection, isAllSaved, isOwner, libraryCount,
+    copyCarryOptions,
+    myRole, canEdit, canDelete, reorderEnabled, reorderBlocked, commitOrder,
     canShare, shareMemberCount,
-    activeId, places, visiblePlaces, mappable, hasMappable, members, incomingInvites, routeInvite, orderedInvites, counts,
+    activeId, places: shownPlaces, visiblePlaces, mappable, hasMappable, members, incomingInvites, routeInvite, orderedInvites, counts,
     view, statusFilter, categoryFilter, categoryOptions, ratingFilter, sortMode, search, selectedPlaceId, selectMode, selectedIds,
     labels, labelFilter, labelOptions,
     loading, placesLoading,
@@ -579,18 +675,19 @@ export function useCollections() {
     handleCreateLabel, handleUpdateLabel, handleDeleteLabel, handleBulkAssignLabels, handleAssignPlaceLabels,
     // local UI state
     editorTarget, setEditorTarget, handleEditorCreated,
-    showAddPlace, setShowAddPlace, handlePlaceAdded,
+    showAddPlace, setShowAddPlace, handlePlaceAdded, handlePlaceChanged,
     showImport, setShowImport,
     exporting, handleExportList,
-    showImportFile, setShowImportFile, handleImportFile, handleImportFileInto, handleReadGpx,
+    showImportFile, setShowImportFile, handleImportFile, handleImportFileInto, handleReadGpx, handleReadMap,
     writableLists,
     confirmDeleteList, setConfirmDeleteList,
+    confirmRemove, closeConfirmRemove, handleConfirmRemove,
     mobileRailOpen, setMobileRailOpen,
     showShare, setShowShare, handleAfterLeave,
     // detail panel + copy-to-trip
     selectedPlace, detailPlace, detailCategories, handleCloseDetail,
     handleDetailStatus, handleDetailRemove,
-    copyIds, openCopyForSelectedPlace, openCopyForSelection, closeCopy, handleCopyToTrip,
+    copyIds, openCopyForSelectedPlace, openCopyForSelection, closeCopy, handleCopyToTrip, placeDetailProps,
     // handlers
     handleSelectList, handleDeleteList,
     handleStatusChange, handleRatePlace, handleDeletePlace, handleDeleteSelected,

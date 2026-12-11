@@ -6,6 +6,7 @@ import { safeFetchFollow, SsrfBlockedError } from '../../../utils/ssrfGuard';
 import { logDebug, logError, logInfo } from '../../audit/audit-log.logger';
 import { readAppSetting } from '../../common/app-settings.registry';
 import { decrypt_api_key } from '../../common/crypto/apiKeyCrypto';
+import { ntfyServerBase } from '../../common/ntfy-server';
 import type { NotifEventType } from '../notification-events';
 import { InjectRepository } from '@mikro-orm/nestjs';
 import { Injectable } from '@nestjs/common';
@@ -31,6 +32,9 @@ const NTFY_EVENT_META: Partial<Record<NotifEventType, { priority: 1 | 2 | 3 | 4 
   todo_due: { priority: 4, tags: ['ballot_box_with_check'] },
   vacay_share: { priority: 3, tags: ['palm_tree'] },
   collection_invite: { priority: 3, tags: ['bookmark'] },
+  journey_invite: { priority: 3, tags: ['notebook'] },
+  journey_comment: { priority: 3, tags: ['speech_balloon'] },
+  journey_entry_published: { priority: 2, tags: ['notebook'] },
   photos_shared: { priority: 3, tags: ['camera'] },
   collab_message: { priority: 3, tags: ['speech_balloon'] },
   packing_tagged: { priority: 3, tags: ['luggage'] },
@@ -52,59 +56,45 @@ const NTFY_DEFAULT_META = { priority: 3 as const, tags: [] as string[] };
  * Returns null if the user has no topic.
  */
 export function resolveNtfyUrl(adminCfg: NtfyConfig, userCfg: NtfyConfig | null): string | null {
-  const topic = userCfg?.topic;
-  if (!topic) return null;
-  // The lookbehind pins the strip to the start of the trailing run. Without it a
-  // configured server of nothing but slashes retries from every one of them.
-  const base = (userCfg?.server || adminCfg.server || 'https://ntfy.sh').replace(/(?<!\/)\/+$/, '');
-  return `${base}/${encodeURIComponent(topic)}`;
+  return ntfyTopicUrl(userCfg?.server || adminCfg.server, userCfg?.topic);
+}
+
+function ntfyTopicUrl(server: string | null, topic: string | null | undefined): string | null {
+  // A dot segment changes the configured base path instead of naming a topic.
+  if (!topic || topic === '.' || topic === '..') return null;
+  const base = ntfyServerBase(server);
+  return base ? `${base}/${encodeURIComponent(topic)}` : null;
 }
 
 /**
- * Whether an ntfy target is the operator's own server.
+ * The stored token to send with a per-user ntfy request, or null.
  *
- * The admin token is the operator's credential for the operator's server, so it
- * may only travel there. Anyone can save their own `ntfy_server`, and without
- * this the decrypted admin token went out as `Authorization: Bearer` to whatever
- * host they named — on the test route and on every ordinary send
- * (GHSA-7pqc-fj3c-9346). The scheme is part of the comparison: an http:// twin
- * of an https:// server would put the token on the wire in the clear.
- * Both sides empty means ntfy.sh against ntfy.sh, which is still a match.
- */
-export function isOperatorNtfyServer(server: string | null | undefined, adminServer: string | null): boolean {
-  const normalize = (value: string | null | undefined): string => {
-    const raw = (value || 'https://ntfy.sh').replace(/(?<!\/)\/+$/, '');
-    try {
-      const parsed = new URL(raw);
-      return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`.toLowerCase();
-    } catch {
-      return raw.toLowerCase();
-    }
-  };
-  return normalize(server) === normalize(adminServer);
-}
-
-/**
- * The token to send with a per-user ntfy request. The user's own token always
- * wins; the operator's is only reachable when the request is actually going to
- * the operator's server. Shared by the test route and the live send path so the
- * two cannot drift — closing only one of them closes nothing.
+ * A stored token is a credential for one server and may only travel there.
+ * The user's own token belongs to the server saved with it (the admin's when
+ * the user left theirs empty), the operator's token to the operator's server.
+ * Without this binding the decrypted token went out as `Authorization: Bearer`
+ * to whatever host a request or a saved setting named, on the test route and
+ * on every ordinary send. The scheme is part of the comparison, so an http://
+ * twin of an https:// server never gets a token in the clear. Both sides empty
+ * means ntfy.sh against ntfy.sh, which is still a match. Shared by the test
+ * route and the live send path so the two cannot drift.
  */
 export function resolveNtfyToken(
   adminCfg: NtfyConfig,
   userCfg: NtfyConfig | null,
   serverOverride?: string | null,
 ): string | null {
-  if (userCfg?.token) return userCfg.token;
-  const target = serverOverride ?? userCfg?.server ?? adminCfg.server;
-  return isOperatorNtfyServer(target, adminCfg.server) ? adminCfg.token : null;
+  const savedUserServer = userCfg?.server || adminCfg.server;
+  const target = ntfyServerBase(serverOverride || savedUserServer);
+  if (!target) return null;
+  if (userCfg?.token && target === ntfyServerBase(savedUserServer)) return userCfg.token;
+  if (adminCfg.token && target === ntfyServerBase(adminCfg.server)) return adminCfg.token;
+  return null;
 }
 
 /** Resolve the ntfy POST URL for admin-scoped sends. Returns null if no admin topic. */
 export function resolveAdminNtfyUrl(adminCfg: NtfyConfig): string | null {
-  if (!adminCfg.topic) return null;
-  const base = (adminCfg.server || 'https://ntfy.sh').replace(/(?<!\/)\/+$/, '');
-  return `${base}/${encodeURIComponent(adminCfg.topic)}`;
+  return ntfyTopicUrl(adminCfg.server, adminCfg.topic);
 }
 
 function encodeHeaderValue(value: string): string {
@@ -221,7 +211,7 @@ export class NtfyService {
   }): Promise<{ success: boolean; error?: string }> {
     const adminCfg = await this.getAdminNtfyConfig();
     const url = resolveNtfyUrl(adminCfg, { topic: cfg.topic, server: cfg.server ?? null, token: cfg.token ?? null });
-    if (!url) return { success: false, error: 'Could not resolve ntfy URL — missing topic' };
+    if (!url) return { success: false, error: 'Could not resolve ntfy URL' };
     try {
       const sent = await this.sendNtfy(url, cfg.token ?? null, {
         event: 'test',

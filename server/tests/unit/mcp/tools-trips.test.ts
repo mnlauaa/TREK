@@ -7,7 +7,9 @@
  * notice riding the attach ctx, and the scope gating (declarative
  * trips:write markers + the canReadTrips/canDeleteTrips predicates).
  */
+import { BudgetItems } from '../../../src/db/entities/BudgetItems.entity';
 import { Days } from '../../../src/db/entities/Days.entity';
+import { GlobalExchangeRateSnapshots } from '../../../src/db/entities/GlobalExchangeRateSnapshots.entity';
 import { RoadtripDayBoundaries } from '../../../src/db/entities/RoadtripDayBoundaries.entity';
 import { Trips } from '../../../src/db/entities/Trips.entity';
 import { VacayEntries } from '../../../src/db/entities/VacayEntries.entity';
@@ -295,6 +297,43 @@ describe('Tool: update_trip', () => {
       const updated = await tripRow(trip.id);
       expect(updated.title).toBe('Renamed');
       expect(updated.description).toBe('A great trip');
+    });
+  });
+
+  it('changes the currency and patches dashboard tags while preserving unrelated tags', async () => {
+    const { user } = await makeUser(orm);
+    const trip = await makeTrip(orm, user.id, { title: 'Weekend', currency: 'EUR' });
+    const expense = await makeBudgetItem(orm, trip.id);
+    await insertRow(orm, GlobalExchangeRateSnapshots, {
+      base_currency: 'USD',
+      rates_json: JSON.stringify({ USD: 1, EUR: 0.8 }),
+      source_version: 'test',
+      fetched_at: new Date().toISOString(),
+    });
+    await withHarness(user.id, async (h) => {
+      await h.client.callTool({ name: 'update_trip', arguments: { tripId: trip.id, tags: ['Work', 'Family'] } });
+      const result = await h.client.callTool({
+        name: 'update_trip',
+        arguments: { tripId: trip.id, currency: 'USD', remove_tags: ['work'], add_tags: [' FAMILY ', 'City break'] },
+      });
+      expect(parseToolResult(result)).toMatchObject({
+        trip: { title: 'Weekend', currency: 'USD', tags: ['Family', 'City break'] },
+      });
+      expect(await tripRow(trip.id)).toMatchObject({
+        currency: 'USD',
+        tags_json: JSON.stringify(['Family', 'City break']),
+      });
+      expect(await findRow(orm, BudgetItems, { id: expense.id })).toMatchObject({
+        currency: 'EUR',
+        exchange_rate: 0.8,
+      });
+      expect(broadcastMock).toHaveBeenCalledWith(
+        trip.id,
+        'trip:updated',
+        expect.objectContaining({
+          trip: expect.objectContaining({ tags: ['Family', 'City break'] }),
+        }),
+      );
     });
   });
 
@@ -735,6 +774,35 @@ describe('Tool: list_trips', () => {
       const result = await h.client.callTool({ name: 'list_trips', arguments: { include_archived: true } });
       const data = parseToolResult(result) as any;
       expect(data.trips).toHaveLength(2);
+    });
+  });
+
+  it('names the trips without their details for a token without a trips scope', async () => {
+    const { user } = await makeUser(orm, { username: 'tripowner' });
+    const trip = await makeTrip(orm, user.id, {
+      title: 'Lisbon',
+      description: 'Anniversary surprise',
+      start_date: '2026-07-01',
+      end_date: '2026-07-09',
+    });
+
+    const h = await createMcpHarness({ realtime, userId: user.id, withResources: false, scopes: ['weather:read'] });
+    try {
+      const data = parseToolResult(await h.client.callTool({ name: 'list_trips', arguments: {} })) as {
+        trips: Array<Record<string, unknown>>;
+      };
+      expect(data.trips).toEqual([{ id: trip.id, title: 'Lisbon', is_archived: 0 }]);
+      expect(JSON.stringify(data)).not.toContain('Anniversary');
+      expect(JSON.stringify(data)).not.toContain('2026-07-01');
+      expect(JSON.stringify(data)).not.toContain('tripowner');
+    } finally {
+      await h.cleanup();
+    }
+    await withHarness(user.id, async (full) => {
+      const data = parseToolResult(await full.client.callTool({ name: 'list_trips', arguments: {} })) as {
+        trips: Array<Record<string, unknown>>;
+      };
+      expect(data.trips[0]).toMatchObject({ description: 'Anniversary surprise', start_date: '2026-07-01' });
     });
   });
 });

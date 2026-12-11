@@ -53,6 +53,11 @@
     "settings.ts": { "marked": 0, "identical": 8 },
     "storage.ts": { "marked": 0, "identical": 2 }
   },
+  "he": {
+    "admin.ts": { "marked": 0, "identical": 2 },
+    "settings.ts": { "marked": 0, "identical": 1 },
+    "system_notice.ts": { "marked": 0, "identical": 1 }
+  },
   "hu": {
     "admin.ts": { "marked": 0, "identical": 1 }
   },
@@ -93,7 +98,6 @@
     "admin.ts": { "marked": 0, "identical": 1 },
     "budget.ts": { "marked": 0, "identical": 1 },
     "journey.ts": { "marked": 0, "identical": 1 },
-    "mobileTrip.ts": { "marked": 0, "identical": 1 },
     "packing.ts": { "marked": 0, "identical": 1 },
     "roadtrip.ts": { "marked": 0, "identical": 1 },
     "settings.ts": { "marked": 0, "identical": 1 }
@@ -118,10 +122,7 @@
   },
   "zh-TW": {
     "admin.ts": { "marked": 0, "identical": 1 },
-    "settings.ts": { "marked": 0, "identical": 1 }
-  },
-  "he": {
-    "admin.ts": { "marked": 0, "identical": 2 },
-    "settings.ts": { "marked": 0, "identical": 1 }
+    "settings.ts": { "marked": 0, "identical": 1 },
+    "system_notice.ts": { "marked": 0, "identical": 2 }
   }
 }

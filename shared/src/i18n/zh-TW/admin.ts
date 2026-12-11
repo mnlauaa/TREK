@@ -274,7 +274,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.google': 'Google',
   'admin.transitProvider.transitousHint': '社群 GTFS 資料來源。免費且免金鑰，在歐洲的涵蓋率最佳。',
   'admin.transitProvider.googleHint':
-    '使用上方的 Google 金鑰，涵蓋 Transitous 沒有資料的地區。依每次搜尋計費；未設定金鑰時仍使用 Transitous。',
+    '使用上方的 Google 金鑰回應大眾運輸搜尋，依每次搜尋計費。Google 找不到路線時改由 Transitous 回應，未設定金鑰時亦同。',
   'admin.transitProvider.noKeyWarning':
     '已選擇 Google，但尚未設定 Google 金鑰；大眾運輸搜尋仍在使用 Transitous。請在上方的 API 金鑰中新增金鑰。',
   'admin.transitProvider.personalKeyWarning':
@@ -800,8 +800,9 @@ const admin: TranslationStrings = {
   'admin.tabs.permissions': '許可權',
   'admin.addons.catalog.journey.name': '旅程',
   'admin.addons.catalog.journey.description': '旅行追蹤與旅行日誌，包含打卡、照片和每日故事',
-  'admin.addons.catalog.collections.name': '收藏',
-  'admin.addons.catalog.collections.description': '把任何行程的地點收進命名清單，隨時再次使用',
+  'admin.addons.catalog.collections.name': '我的地點',
+  'admin.addons.catalog.collections.description':
+    '你的旅行和清單中的每個地點集中在同一個檢視中，並提供命名清單用於收集和重複使用',
   'admin.passkey.title': '通行密鑰 登入',
   'admin.passkey.cardHint': '讓使用者使用 通行密鑰（WebAuthn）登入。預設為關閉。',
   'admin.passkey.login': '啟用 通行密鑰 登入',
@@ -934,7 +935,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.name': 'AI', // same-as-en
   'admin.addons.ai.description': '助理和預訂匯入共用一個連線。MCP 讓其他 AI 應用程式也能使用 TREK。',
   'admin.addons.ai.setup': '設定 AI',
-  'admin.addons.ai.dialogSub': '助理和 AI 解析共用的連線，以及各自可以做什麼。',
   'admin.addons.ai.tab.connection': '連線',
   'admin.addons.ai.parsing.readsWith': '讀取預訂所用的連線',
   'admin.addons.ai.parsing.own': '專用連線',
@@ -1034,5 +1034,7 @@ const admin: TranslationStrings = {
   'admin.contribute.prompt.thanks': '謝謝。地點詳情現在已開始分享。',
   'admin.servicesCard.title': '地點搜尋與路線',
   'admin.servicesCard.hint': 'TREK 自有服務、負責搜尋與大眾運輸的提供者，以及搜尋紀錄。',
+  'admin.atlasCompare.subtitle': '此執行個體上的旅行者可以看到 Atlas 排行榜和彼此的徽章。每位使用者仍可自行隱藏。',
+  'admin.atlasCompare.title': '排行榜與個人檔案',
 };
 export default admin;

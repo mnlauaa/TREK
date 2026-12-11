@@ -10,7 +10,7 @@ import { isManagedLockedKey, splitManagedKeys } from '../common/managed';
 import { ResponseContract } from '../common/response-contract';
 import { SettingsWritesService } from './settings-writes.service';
 import { AdminDefaultUserSettingsDto, SettingUpsertDto, SettingsBulkDto } from './settings.dto';
-import { SettingsService, isAdminOnlyEndpointSetting } from './settings.service';
+import { SettingsService, isAdminOnlyEndpointSetting, isServerOwnedSetting } from './settings.service';
 import {
   Body,
   Controller,
@@ -128,8 +128,9 @@ export class SettingsController {
     if (isDemoLockedSetting(user, body.key)) {
       return { success: true, key: body.key, unchanged: true };
     }
-    // The client echoes a redacted secret back unchanged — treat as a no-op.
-    if (body.value === MASKED_SETTING_VALUE) {
+    // The client echoes a redacted secret back unchanged — treat as a no-op. A key
+    // only the server writes (the map provider choice mark) stays as it is too.
+    if (body.value === MASKED_SETTING_VALUE || isServerOwnedSetting(body.key)) {
       return { success: true, key: body.key, unchanged: true };
     }
     const value = body.key === 'common_currencies' ? this.parseCommonCurrencies(body.value) : body.value;

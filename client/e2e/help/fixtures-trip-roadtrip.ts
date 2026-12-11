@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { E2E_BASE_URL } from '../../playwright.config';
 import { at, day } from '../dates';
 import { coverFixture, seededTrip } from './fixtures';
 import { PICTURE_DAY } from './guide';
@@ -100,6 +101,7 @@ export async function ensurePhotoStop(api: APIRequestContext): Promise<void> {
   const id = await placeIdOf(api, PHOTO_STOP);
   if (id === null) throw new Error(`the seeded place "${PHOTO_STOP}" is missing`);
   const image = await api.post(`/api/trips/${tripId}/places/${id}/image`, {
+    headers: { Origin: E2E_BASE_URL },
     multipart: {
       image: { name: 'owakudani-evening.jpg', mimeType: 'image/jpeg', buffer: readFileSync(await coverFixture()) },
     },

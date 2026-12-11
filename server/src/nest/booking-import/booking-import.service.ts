@@ -225,8 +225,11 @@ export class BookingImportService {
         }
       }
 
-      // Stage 1b: LLM fallback.
-      const runLlm = aiAvailable && (mode === 'force-ai' || (mode === 'fallback-on-empty' && kiItems.length === 0));
+      // Stage 1b: LLM fallback. A kitinerary reading none of whose items can be mapped
+      // (a FlightReservation without reservationFor) is no reading either; it used to
+      // keep the AI from ever seeing the file (#3327).
+      const kitineraryEmpty = kiItems.length === 0 || mapReservations(kiItems, file.originalname).items.length === 0;
+      const runLlm = aiAvailable && (mode === 'force-ai' || (mode === 'fallback-on-empty' && kitineraryEmpty));
       if (runLlm) {
         aiUsed = true;
         const llm = await this.llmParse.parse({ buffer: file.buffer, originalName: file.originalname }, userId);
@@ -375,6 +378,7 @@ export class BookingImportService {
     userId: number,
     items: BookingImportPreviewItem[],
     socketId: string | undefined,
+    options: { unassignedHotel?: boolean; fallbackId?: string } = {},
   ): Promise<BookingImportConfirmResponse> {
     await this.requireBookingEdit(tripId, userId);
 
@@ -384,13 +388,21 @@ export class BookingImportService {
     const venues: number[] = [];
 
     for (const [index, item] of items.entries()) {
-      const externalId = importExternalId(item);
+      const externalId = importExternalId(item) ?? (options.fallbackId ? `${options.fallbackId}:${index}` : null);
       if (externalId && (await this.alreadyImported(tripId, externalId))) {
         failed.push({ index, reason: 'duplicate' });
         continue;
       }
       try {
-        const { reservation, placeId } = await this.createItem(tripId, item, externalId, socketId, geoCache, userId);
+        const { reservation, placeId } = await this.createItem(
+          tripId,
+          item,
+          externalId,
+          socketId,
+          geoCache,
+          userId,
+          options.unassignedHotel,
+        );
         if (placeId !== null) venues.push(placeId);
         created.push(reservation);
       } catch (err) {
@@ -487,10 +499,16 @@ export class BookingImportService {
     socketId: string | undefined,
     geoCache: Map<string, { lat: number; lng: number } | null>,
     userId: number,
+    unassignedHotel = false,
   ): Promise<{ reservation: Reservation; placeId: number | null }> {
     // The origin is the import's to set, never the item's: the confirm body comes from the client.
     const { _venue, _accommodation, source: _src, ...fields } = item;
     const reservationData = withoutOrigin(fields) as typeof fields;
+    const keepHotelSeparate = unassignedHotel && item.type === 'hotel';
+    if (keepHotelSeparate) {
+      reservationData.reservation_time = _accommodation?.check_in ?? reservationData.reservation_time;
+      reservationData.reservation_end_time = _accommodation?.check_out ?? reservationData.reservation_end_time;
+    }
     const venue = await this.venuePlace(_venue);
 
     // The same lookup preview() runs, through the same helper. On anything
@@ -507,7 +525,7 @@ export class BookingImportService {
       // ungeocodable ones still appeared in the preview's From→To.
       reservationData.endpoints = reservationData.endpoints.filter((ep) => ep.lat != null && ep.lng != null);
     }
-    const createAccommodation = await this.accommodationFor(tripId, item);
+    const createAccommodation = keepHotelSeparate ? undefined : await this.accommodationFor(tripId, item);
     const origin = externalId ? { external_source: IMPORT_SOURCE, external_id: externalId, sync_enabled: false } : {};
 
     // The venue, the booking and its linked cost are one write; the booking goes

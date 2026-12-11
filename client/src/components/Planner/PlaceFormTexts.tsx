@@ -3,7 +3,7 @@ import { useRef, type ReactNode } from 'react';
 
 import { fs } from '../shared/DialogShell';
 import NoteFormatToolbar from '../shared/NoteFormatToolbar';
-import { PANEL, Segmented } from '../shared/dialogParts';
+import { CardHead, PANEL, Segmented } from '../shared/dialogParts';
 import { usePlaceTextTabs, type PlaceTextField } from './usePlaceTextTabs';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -17,8 +17,7 @@ const ICONS: Record<PlaceTextField, ReactNode> = {
 
 const DOT = 'h-1.5 w-1.5 flex-none rounded-full bg-current opacity-60';
 /** The field's frame, holding the text and, under it, the formatting bar, like a message composer. */
-const FIELD_BOX =
-  'overflow-hidden rounded-[10px] border border-edge bg-surface-input focus-within:ring-2 focus-within:ring-[color:var(--text-primary)]';
+const FIELD_BOX = 'overflow-hidden rounded-[10px] border border-edge bg-surface-input trek-field-focus';
 const BARE_TEXTAREA =
   'block w-full min-w-0 resize-y border-0 bg-transparent px-3 py-2 text-[length:calc(13px*var(--fs-scale-body,1))] leading-normal text-content outline-none placeholder:text-content-faint';
 const FIELD_BAR = 'flex items-center justify-end border-t border-edge-faint px-1.5 py-0.5';
@@ -36,6 +35,7 @@ export function PlaceFormTexts({
   notes,
   dayNotes,
   dayNumber = null,
+  initialTab,
   onChange,
   t,
 }: {
@@ -46,10 +46,11 @@ export function PlaceFormTexts({
   dayNotes: string | null;
   /** The day that visit is on, to name the tab after it ("Only day 3"). */
   dayNumber?: number | null;
+  initialTab?: PlaceTextField;
   onChange: (field: PlaceTextField, value: string) => void;
   t: Translate;
 }) {
-  const { tabs, shown, setActive } = usePlaceTextTabs({ description, notes, dayNotes, dayNumber, t });
+  const { tabs, shown, setActive } = usePlaceTextTabs({ description, notes, dayNotes, dayNumber, t, initialTab });
   const refs = {
     description: useRef<HTMLTextAreaElement | null>(null),
     notes: useRef<HTMLTextAreaElement | null>(null),
@@ -58,6 +59,7 @@ export function PlaceFormTexts({
 
   return (
     <div className={PANEL}>
+      <CardHead icon={<StickyNote size={16} strokeWidth={2} />} title={t('places.formTextSection')} />
       <Segmented<PlaceTextField>
         fill
         value={shown.field}
@@ -80,17 +82,6 @@ export function PlaceFormTexts({
           ),
         }))}
       />
-      {tabs.map((tab) => (
-        <p
-          key={tab.field}
-          id={`${fieldId}-${tab.field}-hint`}
-          hidden={tab.field !== shown.field}
-          className="m-0 -mb-1 leading-snug text-content-muted"
-          style={fs(11)}
-        >
-          {tab.hint}
-        </p>
-      ))}
       {/* The box hides, not the field: the field's own `block` class would win over `hidden`. */}
       {tabs.map((tab) => (
         <div key={tab.field} hidden={tab.field !== shown.field} className={FIELD_BOX}>
@@ -102,7 +93,7 @@ export function PlaceFormTexts({
             value={tab.value}
             onChange={(e) => onChange(tab.field, e.target.value)}
             rows={3}
-            maxLength={tab.maxLength}
+            maxLength={initialTab && tab.field === 'assignment_notes' ? 500 : tab.maxLength}
             className={BARE_TEXTAREA}
           />
           {tab.markdown && (
@@ -116,6 +107,17 @@ export function PlaceFormTexts({
             </div>
           )}
         </div>
+      ))}
+      {tabs.map((tab) => (
+        <p
+          key={tab.field}
+          id={`${fieldId}-${tab.field}-hint`}
+          hidden={tab.field !== shown.field}
+          className={tab.field === 'description' ? 'sr-only' : 'm-0 leading-snug text-content-muted'}
+          style={fs(12)}
+        >
+          {tab.hint}
+        </p>
       ))}
     </div>
   );

@@ -38,6 +38,7 @@ import { TodoItems } from './TodoItems.entity';
 import { TourDrafts } from './TourDrafts.entity';
 import { TripAddonOverrides } from './TripAddonOverrides.entity';
 import { TripAlbumLinks } from './TripAlbumLinks.entity';
+import { TripCollectionLinks } from './TripCollectionLinks.entity';
 import { TripDocumentLinks } from './TripDocumentLinks.entity';
 import { TripExchangeRates } from './TripExchangeRates.entity';
 import { TripFiles } from './TripFiles.entity';
@@ -66,6 +67,7 @@ export class Trips {
   updated_at?: string | null;
   reminder_sent_for?: string | null;
   costs_mode: TTripsCostsMode & Opt = TripsCostsMode.SPLIT;
+  tags_json?: string | null;
   assistant_attachments_collection = new Collection<AssistantAttachments>(this);
   assistant_threads_collection = new Collection<AssistantThreads>(this);
   budget_category_order_collection = new Collection<BudgetCategoryOrder>(this);
@@ -104,6 +106,7 @@ export class Trips {
   tour_drafts_collection = new Collection<TourDrafts>(this);
   trip_addon_overrides_collection = new Collection<TripAddonOverrides>(this);
   trip_album_links_collection = new Collection<TripAlbumLinks>(this);
+  trip_collection_links_collection = new Collection<TripCollectionLinks>(this);
   trip_document_links_collection = new Collection<TripDocumentLinks>(this);
   trip_exchange_rates_collection = new Collection<TripExchangeRates>(this);
   trip_files_collection = new Collection<TripFiles>(this);
@@ -148,6 +151,7 @@ export const TripsSchema = defineEntity({
     updated_at: p.type(DbTimestampType).nullable().defaultRaw(`CURRENT_TIMESTAMP`),
     reminder_sent_for: p.text().nullable(),
     costs_mode: p.enum(() => TripsCostsMode).default('split'),
+    tags_json: p.text().nullable(),
     assistant_attachments_collection: () => p.oneToMany(AssistantAttachments).mappedBy('trip').hidden(),
     assistant_threads_collection: () => p.oneToMany(AssistantThreads).mappedBy('trip').hidden(),
     budget_category_order_collection: () => p.oneToMany(BudgetCategoryOrder).mappedBy('trip').hidden(),
@@ -186,6 +190,7 @@ export const TripsSchema = defineEntity({
     tour_drafts_collection: () => p.oneToMany(TourDrafts).mappedBy('trip').hidden(),
     trip_addon_overrides_collection: () => p.oneToMany(TripAddonOverrides).mappedBy('trip').hidden(),
     trip_album_links_collection: () => p.oneToMany(TripAlbumLinks).mappedBy('trip').hidden(),
+    trip_collection_links_collection: () => p.oneToMany(TripCollectionLinks).mappedBy('trip').hidden(),
     trip_document_links_collection: () => p.oneToMany(TripDocumentLinks).mappedBy('trip').hidden(),
     trip_exchange_rates_collection: () => p.oneToMany(TripExchangeRates).mappedBy('trip').hidden(),
     trip_files_collection: () => p.oneToMany(TripFiles).mappedBy('trip').hidden(),

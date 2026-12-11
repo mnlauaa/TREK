@@ -11,7 +11,7 @@ export default function UserMenuFooter({ appVersion, dark }: Props): React.React
       <div className="inline-flex items-center gap-[5px] rounded-full bg-surface-tertiary px-2.5 py-1">
         <img src={dark ? '/text-light.svg' : '/text-dark.svg'} alt="TREK" className="h-2.5 opacity-50" />
         <span
-          className="font-semibold text-content-faint"
+          className="font-semibold text-content-muted"
           style={{ fontSize: 'calc(10px * var(--fs-scale-caption, 1))' }}
         >
           v{appVersion}

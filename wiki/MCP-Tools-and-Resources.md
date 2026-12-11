@@ -12,7 +12,7 @@ For addon-gated tools (Packing, To-Dos, Atlas, Collab, Collections, Vacay, Journ
 
 | Tool | Description |
 |---|---|
-| `get_trip_summary` | Full denormalized snapshot of a trip — metadata, members, days with assignments and notes, accommodations, budget, packing, reservations, collab notes, and to-dos in one call. Use this as your context loader before making changes. |
+| `get_trip_summary` | Full denormalized snapshot of a trip — metadata, members, days with assignments and notes, accommodations, budget, packing, reservations, collab notes, and to-dos in one call. Use this as your context loader before making changes. A stay's booking reference and notes need `reservations:read`, like the reservations themselves. |
 
 ### Compound tools
 
@@ -32,9 +32,9 @@ Requires `trips:read` or `trips:write` scope.
 
 | Tool | Description |
 |---|---|
-| `list_trips` | List all trips you own or are a member of. Supports `include_archived` flag. |
-| `create_trip` | Create a trip with title, dates, and currency. Days are auto-generated from the date range. Without a currency the trip takes your display currency (Settings → General, or the admin's User Defaults preset), and EUR when that is left on *Trip currency*; see [Currencies](Currencies). |
-| `update_trip` | Update a trip's title, description, dates, or currency, and with `costs_mode` whether Costs splits the expenses between the travelers (`split`) or keeps the totals only (`totals`); the costs mode needs `budget_edit` instead of `trip_edit`. Day plans follow their position, so dates that hold fewer days remove the last days with what is on them, also when only the start moved later. Every day a change removes is listed in `removed_days`, with its id, number and date as they stood before and a reason: `overflow` for a day past the new range, `spare` for an empty day without a date. |
+| `list_trips` | List all trips you own or are a member of. Supports `include_archived` and an optional `tag` filter matched case-insensitively. Without a `trips:*` scope each trip carries only its `id`, `title` and `is_archived`. |
+| `create_trip` | Create a trip with title, dates, currency and optional custom `tags`. Days are auto-generated from the date range. Without a currency the trip takes your display currency (Settings → General, or the admin's User Defaults preset), and EUR when that is left on *Trip currency*; see [Currencies](Currencies). |
+| `update_trip` | Update a trip's title, description, dates, or currency, and with `costs_mode` whether Costs splits the expenses between the travelers (`split`) or keeps the totals only (`totals`); the costs mode needs `budget_edit` instead of `trip_edit`. Day plans follow their position, so dates that hold fewer days remove the last days with what is on them, also when only the start moved later. Every day a change removes is listed in `removed_days`, with its id, number and date as they stood before and a reason: `overflow` for a day past the new range, `spare` for an empty day without a date. Replace custom tags with `tags` (`[]` clears them), or use `add_tags` and `remove_tags` without `tags`. |
 | `search_cover_images` | Search Unsplash for candidate cover photos and return their URLs, thumbnails and photographer credits. Nothing is saved; pass the chosen photo's URL to `update_trip` as `cover_image`. |
 | `delete_trip` | Delete a trip. Owner only. Requires `trips:delete`. |
 | `list_trip_members` | List the owner and all collaborators of a trip. |
@@ -47,9 +47,9 @@ Requires `trips:read` or `trips:write` scope.
 | `get_trip_addons` | The trip addons of one trip (lists, costs, files, collab, road trip, tours) and whether each applies to it: `enabled` is what applies here, `instanceEnabled` the instance setting, `overridden` whether the trip owner chose it. An addon that is off for a trip has its tools refused for that trip. |
 | `set_trip_addon` | Switch one trip addon on or off for this trip only, or pass `enabled: null` to follow the instance again. Owner only. Data of an addon switched off is kept. See [Trip-Settings](Trip-Settings#addons). |
 | `copy_trip` | Duplicate a trip (days, places, itinerary, packing, budget, reservations). Packing items reset to unchecked. |
-| `export_trip_ics` | Export the trip itinerary and reservations as iCalendar (`.ics`) text. `dayEvents: false` leaves out the all-day summary per day. |
-| `get_share_link` | Get the current public share link for a trip and its permission flags. Requires `trips:share`. |
-| `create_share_link` | Create or update the public share link with configurable visibility flags, including the travel-only and without-photos options. Requires `trips:share`. |
+| `export_trip_ics` | Export the trip itinerary and reservations as iCalendar (`.ics`) text. `dayEvents: false` leaves out the all-day summary per day. Without `reservations:read` the file holds the itinerary only, with no bookings, confirmation numbers or booking notes. |
+| `get_share_link` | Get the current public share link for a trip and its permission flags. Requires `trips:share`. When the link shares bookings, packing, budget or collab messages the client may not read, the token comes back as `null` and `withheld` names those sections. |
+| `create_share_link` | Create or update the public share link with configurable visibility flags, including the travel-only and without-photos options. Requires `trips:share`. A section the client may not read (bookings need `reservations:read`, packing `packing:read`, budget `budget:read`, collab `collab:read`) stays off and is named in `withheld`. |
 | `delete_share_link` | Revoke the public share link for a trip. Requires `trips:share`. |
 
 ### Places
@@ -60,8 +60,8 @@ Requires `places:read` or `places:write` scope.
 |---|---|
 | `list_places` | List places in a trip, optionally filtered by assignment status, category, tag, or search query. |
 | `create_place` | Add a place with name, coordinates, address, category, notes, website, phone, email, and optional `google_place_id` / `osm_id` / `amap_poi_id`. `opening_hours` takes the place's own hours, seven days starting on Monday (`closed`, `open`, `close` as `HH:MM`), shown instead of looked-up hours; `null` clears them. An optional `stop_type` (`fuel`, `charging`, `rest_area`, `campsite`, `restaurant`, `sights` or `hotel`) marks it as a service stop on a drive rather than a destination, so it is left out of the day's stop count; see [Road-Trip](Road-Trip). Leave it unset for an ordinary place. `tags` takes the ids of the tags the place should carry: tags of the trip (`list_trip_tags`) or personal tags of someone on the trip; any other id is ignored. |
-| `update_place` | Update any field of an existing place including phone, email, opening hours, transport mode, timing, price and `stop_type`. Pass `stop_type: null` to turn a service stop back into an ordinary place. `tags` replaces the place's tags with the given ids, `[]` clears them, and leaving it out keeps them. |
-| `rate_place` | Set or clear your own 1–5 star rating on a place. Every trip member rates independently and the place shows the average. Pass `null` to clear the vote. |
+| `update_place` | Update any field of an existing place including phone, email, opening hours, transport mode, timing, price and `stop_type`. Pass `stop_type: null` to turn a service stop back into an ordinary place. `tags` replaces the place's tags with the given ids, `[]` clears them, and leaving it out keeps them. A change of the name, description, address, position, category, image, website or phone is made on your other copies of the place too (in your lists and trips where you may edit them, of the kinds the token may write). |
+| `rate_place` | Set or clear your own 1-5 star rating on a place. Every trip member rates independently and the place shows the average. Pass `null` to clear the vote. The vote stays on the trip place. |
 | `bulk_update_places` | Update many places at once, applying the same field values (e.g. category, price, transport mode, `stop_type`) to every listed place in a single call. `stop_type: null` turns the listed service stops back into ordinary places. |
 | `delete_place` | Remove a place from a trip. Also removes all day assignments, the expenses linked to the place and any night booked at it, together with that night's reservation and the reservation's expense. Cannot be undone, so an assistant should warn before deleting a hotel that holds a booking. |
 | `bulk_delete_places` | Delete multiple places by ID. Removes all day assignments, linked expenses and any nights booked at each place, with their reservations and expenses. Cannot be undone. |
@@ -73,6 +73,27 @@ Requires `places:read` or `places:write` scope.
 | `delete_category` | Remove a category from the palette. Places keep their data but lose the category, across every trip. Admin only. Requires `places:write`. |
 | `search_place` | Search for a place by name or address, the way the full search in the app does: TREK's own place index and OpenStreetMap together, and Google or Amap only when both are empty. Returns `osm_id` (and `google_place_id` / `google_ftid` when Google answered) for use in `create_place`. Takes an optional `locationBias` to rank results around the trip's destination, and an optional `provider: 'google'` that sends this one search to Google Places alone, the same as the **Search Google instead** line under a result list in the app; it is ignored unless Google holds the keyed slot: an instance without a Google key, or one whose admin picked Amap or OpenStreetMap as the places provider, answers from the index and OpenStreetMap as usual. With the admin switch **Search with Google only** on (see [Places-and-Search](Places-and-Search#with-a-google-maps-api-key)), every call goes to Google whatever is passed, and the index and OpenStreetMap are never asked, so no result carries an `osm_id`. |
 | `search_places_via_plugins` | Search the place indexes installed plugins provide, alongside `search_place` rather than instead of it. Results have the shape `search_place` returns plus a `rating` and the `pluginId` that found them; only these results can carry a rating. Empty when no plugin offers a search index. Requires `places:read`. |
+
+### Place visits
+
+Requires `places:read` scope. Visits are never entered: they are read from your trips. A place counts as visited on a dated day up to today (UTC) it is planned on, in a trip you own or are a member of, when the stop names no one or names you among who takes part. A day without a date counts nothing, and each place counts once per day. Losing access to a trip takes its visits with it. A list's status ("visited"), the bucket list and the Atlas are not visits and stay as they are.
+
+| Tool | Description |
+|---|---|
+| `list_place_visits` | Your visits, newest day first, of one trip or of all, paged, each with its day, time, trip, trip place, day and who it counts for. Requires Trips and Places read access. |
+| `get_place_visit_history` | Your visits at one place of All places (from a trip place or a saved place), with `visit_count` and `last_visit`; a day counts once however many trips or lists hold the place. Requires Trips and Places read access. Saved place sources also require Collections read access. |
+| `list_my_visited_trip_places` | The trip's places you visited, at the trip place or at the same place on your other trips. |
+
+### Place activities
+
+The bookings and tours of a trip that one of its places is about. Reading needs `places:read` and `reservations:read`, linking and unlinking `places:write` and `reservations:read` plus the permission to edit the trip's places. A booking that names the place, is booked against a stay at it or is tied to a plan entry of it, and a tour with a station standing for it, belong to the place by themselves (`implicit_via`) and cannot be unlinked here. Tours count only while the trip has Tours on. A link changes neither the booking nor the tour.
+
+| Tool | Description |
+|---|---|
+| `list_place_activities` | The bookings and tours of a trip place: the ones linked to it and the ones that belong to it by themselves, each with its type, the trip it lives in, its title, time or day, the ids to open it and whether you may unlink it. |
+| `list_place_activity_candidates` | The bookings and tours of the trip not related to the place yet. |
+| `link_place_activity` | Link a booking (`reservation_id`) or a tour (`tour_id`) of the same trip to the place, exactly one of the two. |
+| `unlink_place_activity` | Take that link off again; the booking or tour stays as it is. |
 
 ### Day Planning
 
@@ -117,7 +138,7 @@ Requires `trips:read` or `trips:write` scope.
 | `create_accommodation` | Add an accommodation (hotel, Airbnb, etc.) linked to a place and a check-in/check-out date range. |
 | `update_accommodation` | Update fields on an existing accommodation including dates, times, confirmation, and notes. |
 | `delete_accommodation` | Delete an accommodation record from a trip. |
-| `list_accommodations` | Where the trip sleeps, stay by stay: the place with its address and position, the check-in and check-out days and times, and the booking linked to it. Requires `trips:read`. |
+| `list_accommodations` | Where the trip sleeps, stay by stay: the place with its address and position, the check-in and check-out days and times, and the booking linked to it. Requires `trips:read`. The booking reference, the notes and the linked booking's title come back as `null` without `reservations:read`. |
 
 ### Transport
 
@@ -246,7 +267,7 @@ Requires `settings:read` or `settings:write`.
 
 ### Calendar feeds
 
-Requires `trips:share`, the same scope that manages public share links.
+Requires `trips:share`, the same scope that manages public share links. A feed carries every booking with its confirmation number, so the tools that hand a feed URL out (`get_`, `enable_` and `rotate_`) also need `reservations:read`; switching a feed off needs `trips:share` alone.
 
 | Tool | Description |
 |---|---|
@@ -338,7 +359,7 @@ Resources provide read-only access via `trek://` URIs. Read them to understand c
 | `trek://trips/{tripId}/places` | `places:read` | All places in a trip. Supports `?assignment=all\|unassigned\|assigned` |
 | `trek://trips/{tripId}/reservations` | `reservations:read` | Flights, hotels, restaurants, and other reservations |
 | `trek://trips/{tripId}/days/{dayId}/notes` | `trips:read` | Notes for a specific day |
-| `trek://trips/{tripId}/accommodations` | `trips:read` | Hotels and rentals with check-in/out details |
+| `trek://trips/{tripId}/accommodations` | `trips:read` | Hotels and rentals with check-in/out details; the booking reference and notes need `reservations:read` |
 | `trek://trips/{tripId}/members` | `trips:*` | Owner and collaborators |
 | `trek://categories` | (any) | Available place categories (id, name, icon, color) |
 | `trek://notifications/in-app` | `notifications:read` | Your in-app notifications (most recent 50, newest first) |
