@@ -70,9 +70,12 @@ function useCostsSettlement(tripId: number, base: string, tripCurrency: string) 
   // Only the latest read may land: an answer for the currency picked before would
   // otherwise overwrite the one for the currency shown now.
   const latestRead = useRef(0);
-  useEffect(() => () => {
-    latestRead.current += 1;
-  }, []);
+  useEffect(
+    () => () => {
+      latestRead.current += 1;
+    },
+    []
+  );
   const displayRate = settledIn === base ? settlement?.display_rate : undefined;
   // The browser's own figure for the display currency goes along, for the server to
   // answer in it when it cannot fetch a quote itself.

@@ -6,8 +6,10 @@ import type { TripPlanner } from './MTripShell';
 
 type DaySelection = Pick<TripPlanner, 'days' | 'isLoading' | 'selectedDayId' | 'trip' | 'tripActions' | 'tripId'>;
 
-export function useMTripDayResume({ days, isLoading, selectedDayId, trip, tripActions, tripId }: DaySelection,
-  mapKeepsAllDays: boolean, lastDayRef: RefObject<number | null>,
+export function useMTripDayResume(
+  { days, isLoading, selectedDayId, trip, tripActions, tripId }: DaySelection,
+  mapKeepsAllDays: boolean,
+  lastDayRef: RefObject<number | null>
 ) {
   const userId = useAuthStore((state) => state.user?.id);
   const loadedTripId = trip?.id;
@@ -21,7 +23,9 @@ export function useMTripDayResume({ days, isLoading, selectedDayId, trip, tripAc
     if (selectedDayId == null && mapKeepsAllDays) return;
     const resumed = takeResumeDay(tripId);
     const recent = userId == null ? null : recentTripDay(userId, tripId);
-    const initialDay = [resumed, lastDayRef.current, recent].find((id) => id != null && days.some((day) => day.id === id));
+    const initialDay = [resumed, lastDayRef.current, recent].find(
+      (id) => id != null && days.some((day) => day.id === id)
+    );
     tripActions.setSelectedDay(initialDay ?? findFocusDayId(days) ?? days[0].id);
   }, [isLoading, selectedDayId, days, tripActions, tripId, loadedTripId, userId, mapKeepsAllDays, lastDayRef]);
 

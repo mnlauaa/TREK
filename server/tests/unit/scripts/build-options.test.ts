@@ -1,11 +1,11 @@
 import { readTsconfig, swcOptionsFrom } from '../../../scripts/build-options.mjs';
-import { transformSync } from '@swc/core';
+import { transformFileSync, transformSync } from '@swc/core';
 
 import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-// BUILD-001 to BUILD-005: `npm run build` compiles with SWC, from the options
+// BUILD-001 to BUILD-006: `npm run build` compiles with SWC, from the options
 // tsc would read in tsconfig.build.json.
 
 const serverRoot = join(__dirname, '..', '..', '..');
@@ -20,6 +20,7 @@ describe('build options', () => {
       configFile: false,
       sourceMaps: false,
       jsc: {
+        preserveAllComments: true,
         parser: { syntax: 'typescript', decorators: true },
         target: 'es2022',
         transform: { legacyDecorator: true, decoratorMetadata: true, useDefineForClassFields: true },
@@ -28,6 +29,12 @@ describe('build options', () => {
     });
     expect(fileNames.some((f) => f.endsWith('/src/index.ts'))).toBe(true);
     expect(fileNames.some((f) => /\.(test|spec)\.ts$/.test(f))).toBe(false);
+  });
+
+  it('BUILD-006: preserves the step marker that an existing database reads from the built migration', () => {
+    const migration = join(serverRoot, 'src/db/migrations/Migration20200101001900_create_budget_items_new.ts');
+    const { code } = transformFileSync(migration, swcOptionsFrom(buildConfig().options));
+    expect(code).toContain('Legacy migration step 19');
   });
 
   it('BUILD-002: emits the constructor metadata Nest injects by', () => {

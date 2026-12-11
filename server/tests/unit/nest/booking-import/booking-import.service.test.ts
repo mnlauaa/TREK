@@ -532,12 +532,14 @@ describe('BookingImportService.confirm writes the booking with its cost', () => 
     await svc.confirm(
       '5',
       9,
-      [{
-        ...priced,
-        type: 'hotel',
-        title: 'Hotel X',
-        _accommodation: { check_in: '2026-07-04', check_out: '2026-07-06' },
-      }],
+      [
+        {
+          ...priced,
+          type: 'hotel',
+          title: 'Hotel X',
+          _accommodation: { check_in: '2026-07-04', check_out: '2026-07-06' },
+        },
+      ],
       'sock',
       { unassignedHotel: true },
     );

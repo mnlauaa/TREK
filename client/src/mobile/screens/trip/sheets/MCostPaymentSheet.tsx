@@ -1,6 +1,6 @@
 import { ArrowLeftRight } from 'lucide-react';
-import { NOTE_MAX } from '../../../../components/Budget/CostsPanel.helpers';
 import type { CostsSettlement } from '../../../../components/Budget/costsModel';
+import { NOTE_MAX } from '../../../../components/Budget/CostsPanel.helpers';
 import ItemExchangeRateFields from '../../../../components/Budget/ItemExchangeRateFields';
 import { useSettlementForm } from '../../../../components/Budget/useSettlementForm';
 import CurrencySelect from '../../../../components/shared/CurrencySelect';

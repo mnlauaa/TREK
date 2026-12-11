@@ -27,6 +27,8 @@ export function swcOptionsFrom(options) {
     configFile: false,
     sourceMaps: Boolean(options.sourceMap),
     jsc: {
+      // Legacy database upgrades read the numbered step annotations from compiled migrations.
+      preserveAllComments: !options.removeComments,
       parser: { syntax: 'typescript', decorators: Boolean(options.experimentalDecorators) },
       target: ts.ScriptTarget[target].toLowerCase(),
       transform: {
