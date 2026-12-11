@@ -1399,13 +1399,10 @@ describe('folded trip CRUD', () => {
 // ── Wrapper helpers (delegating members of the aggregate root) ────────────────
 
 describe('TripsService wrapper helpers', () => {
-  it('re-anchors the budget and patches the tags in the same trip update', async () => {
+  it('re-anchors the budget before the trip row leaves its old currency (#1543)', async () => {
     const { user } = createUser(testDb);
     const trip = createTrip(testDb, user.id);
-    await updateRows(await orm(), Trips, { id: trip.id }, {
-      currency: 'EUR',
-      tags_json: JSON.stringify(['Keep', 'Remove']),
-    });
+    await updateRows(await orm(), Trips, { id: trip.id }, { currency: 'EUR' });
     const plan = { previous: 'EUR', next: 'RUB', bridge: undefined };
     const seen: string[] = [];
     const prepareSpy = vi.spyOn(budgetSvc, 'prepareCurrencyRebase').mockResolvedValue(plan);
@@ -1414,15 +1411,12 @@ describe('TripsService wrapper helpers', () => {
       seen.push((testDb.prepare('SELECT currency FROM trips WHERE id = ?').get(trip.id) as { currency: string }).currency);
     });
     try {
-      await svc.update(trip.id, user.id, { currency: 'RUB', add_tags: ['Add'], remove_tags: ['Remove'] }, 'user');
+      await svc.update(trip.id, user.id, { currency: 'RUB' }, 'user');
       expect(prepareSpy).toHaveBeenCalledWith(trip.id, 'RUB');
       // The rebase reads the outgoing currency off the trip row, so it runs before the row moves.
       expect(applySpy).toHaveBeenCalledWith(trip.id, plan);
       expect(seen).toEqual(['EUR']);
-      expect(await storedFields(Trips, { id: trip.id }, ['currency', 'tags_json'])).toEqual({
-        currency: 'RUB',
-        tags_json: JSON.stringify(['Keep', 'Add']),
-      });
+      expect(await storedFields(Trips, { id: trip.id }, ['currency'])).toEqual({ currency: 'RUB' });
     } finally {
       prepareSpy.mockRestore();
       applySpy.mockRestore();
@@ -1455,10 +1449,7 @@ describe('TripsService wrapper helpers', () => {
     try {
       await expect(svc.updateTrip(trip.id, user.id, { currency: 'USD', add_tags: ['Add'] }, 'user'))
         .rejects.toThrow(/Trip currency changed/);
-      expect(await storedFields(Trips, { id: trip.id }, ['currency', 'tags_json'])).toEqual({
-        currency: 'EUR',
-        tags_json: null,
-      });
+      expect(await storedRow(Trips, { id: trip.id })).toMatchObject({ currency: 'EUR', tags_json: null });
       expect(prepareSpy).not.toHaveBeenCalled();
     } finally {
       prepareSpy.mockRestore();

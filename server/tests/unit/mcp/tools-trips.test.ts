@@ -7,7 +7,9 @@
  * notice riding the attach ctx, and the scope gating (declarative
  * trips:write markers + the canReadTrips/canDeleteTrips predicates).
  */
+import { BudgetItems } from '../../../src/db/entities/BudgetItems.entity';
 import { Days } from '../../../src/db/entities/Days.entity';
+import { GlobalExchangeRateSnapshots } from '../../../src/db/entities/GlobalExchangeRateSnapshots.entity';
 import { RoadtripDayBoundaries } from '../../../src/db/entities/RoadtripDayBoundaries.entity';
 import { Trips } from '../../../src/db/entities/Trips.entity';
 import { VacayEntries } from '../../../src/db/entities/VacayEntries.entity';
@@ -298,16 +300,33 @@ describe('Tool: update_trip', () => {
     });
   });
 
-  it('updates dashboard tags by name while preserving unrelated tags', async () => {
+  it('changes the currency and patches dashboard tags while preserving unrelated tags', async () => {
     const { user } = await makeUser(orm);
-    const trip = await makeTrip(orm, user.id, { title: 'Weekend' });
+    const trip = await makeTrip(orm, user.id, { title: 'Weekend', currency: 'EUR' });
+    const expense = await makeBudgetItem(orm, trip.id);
+    await insertRow(orm, GlobalExchangeRateSnapshots, {
+      base_currency: 'USD',
+      rates_json: JSON.stringify({ USD: 1, EUR: 0.8 }),
+      source_version: 'test',
+      fetched_at: new Date().toISOString(),
+    });
     await withHarness(user.id, async (h) => {
       await h.client.callTool({ name: 'update_trip', arguments: { tripId: trip.id, tags: ['Work', 'Family'] } });
       const result = await h.client.callTool({
         name: 'update_trip',
-        arguments: { tripId: trip.id, remove_tags: ['work'], add_tags: [' FAMILY ', 'City break'] },
+        arguments: { tripId: trip.id, currency: 'USD', remove_tags: ['work'], add_tags: [' FAMILY ', 'City break'] },
       });
-      expect(parseToolResult(result)).toMatchObject({ trip: { title: 'Weekend', tags: ['Family', 'City break'] } });
+      expect(parseToolResult(result)).toMatchObject({
+        trip: { title: 'Weekend', currency: 'USD', tags: ['Family', 'City break'] },
+      });
+      expect(await tripRow(trip.id)).toMatchObject({
+        currency: 'USD',
+        tags_json: JSON.stringify(['Family', 'City break']),
+      });
+      expect(await findRow(orm, BudgetItems, { id: expense.id })).toMatchObject({
+        currency: 'EUR',
+        exchange_rate: 0.8,
+      });
       expect(broadcastMock).toHaveBeenCalledWith(
         trip.id,
         'trip:updated',
