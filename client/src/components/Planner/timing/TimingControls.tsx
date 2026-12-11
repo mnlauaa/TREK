@@ -22,7 +22,7 @@ export function DayTimingControls({ day, tripId, editable }: { day: Day; tripId:
   const [draft, setDraft] = useState<string | null>(null);
   const { busy, run } = useTimingSave();
   return (
-    <div className="day-timing-controls min-w-0 px-3 py-1" onClick={(e) => e.stopPropagation()}>
+    <div className="day-timing-controls min-w-0 px-3 py-1">
       <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"

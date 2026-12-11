@@ -95,21 +95,25 @@ export default function CollectionList({
             data-no-press
             tabIndex={0}
             onClick={() => (selectMode ? onToggleSelect(place.id) : onOpenPlace(place.id))}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selectMode) onToggleSelect(place.id); else onOpenPlace(place.id) } }}
+            onKeyDown={e => {
+              if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+              e.preventDefault()
+              if (selectMode) onToggleSelect(place.id)
+              else onOpenPlace(place.id)
+            }}
             className={rowClass(active || selected, reorder.enabled, reorder.dragId === place.id, reorder.dropSide(place.id))}
             {...reorder.rowProps(place.id)}
           >
             {reorder.enabled && (
-              <span
+              <button
+                type="button"
                 className="col-lgrip"
-                role="button"
-                tabIndex={0}
                 aria-label={t('collections.reorderHandle', { name: place.name })}
                 onClick={e => e.stopPropagation()}
                 {...reorder.handleProps(place.id)}
               >
                 <GripVertical size={14} />
-              </span>
+              </button>
             )}
             {selectMode ? (
               <span className={`col-lcheck${selected ? ' on' : ''}`}>{selected && <Check size={14} strokeWidth={3} />}</span>

@@ -92,6 +92,7 @@ export function ReceiptPreviewModal({ receipts, initialIndex = 0, onClose }: Rec
         padding: 16,
       }}
       onClick={e => {
+        e.stopPropagation()
         if (e.target === e.currentTarget) onClose()
       }}
     >
@@ -111,7 +112,6 @@ export function ReceiptPreviewModal({ receipts, initialIndex = 0, onClose }: Rec
           flexDirection: 'column',
           boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
         }}
-        onClick={e => e.stopPropagation()}
       >
         {isPhone ? (
           <div
