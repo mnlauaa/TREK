@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ClipboardEvent, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ClipboardEvent, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Trash2, X, type LucideIcon } from 'lucide-react'
 import { useTranslation } from '../../i18n'
@@ -104,7 +104,8 @@ function DialogFrame({ onClose, labelledBy, width = 'detail', fillHeight = false
   const { asking, markStart, requestClose, keepEditing, discard } = useDiscardGuard(discardGuard, onClose)
   const held = blocked || covered || asking
 
-  useEffect(() => {
+  // Escape must use the close action of the dialog state already on screen.
+  useLayoutEffect(() => {
     if (held) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) requestClose() }
     document.addEventListener('keydown', onKey)
