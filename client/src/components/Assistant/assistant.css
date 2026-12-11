@@ -14,8 +14,18 @@
     transform: scale(1);
   }
 }
+:root {
+  --assistant-launcher-size: 48px;
+}
 .trek-assistant-pop {
+  --assistant-launcher-end: 24px;
+  --assistant-launcher-bottom: 24px;
   animation: trek-assistant-pop 240ms var(--ease-drawer);
+}
+
+.trek-assistant-pop[data-assistant-launcher-placement='atlas'] {
+  --assistant-launcher-end: var(--atlas-assistant-end);
+  --assistant-launcher-bottom: 44px; /* Clear the attribution along the bottom of the globe. */
 }
 
 /* Settling after a drag: the window glides into a corner or its other size,

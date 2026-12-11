@@ -101,7 +101,7 @@ const trip: TranslationStrings = {
   'transit.durationLabel': 'Doba trvání',
   'transit.transfersLabel': 'Přestupy',
   'transit.walkLabel': 'Chůze',
-  'transit.searchHint': 'Vyhledejte reálná spojení a přidejte je rovnou do dne — data přes Transitous.',
+  'transit.searchHint': 'Vyhledejte reálná spojení a přidejte je rovnou do dne.',
   'trip.confirm.deletePlaceNight': 'Tím se smaže i ubytování rezervované v „{name}“.',
   'trip.confirm.deletePlaceBooked':
     'Tím se smažou i ubytování rezervované v „{name}“, rezervace „{booking}“ a všechny navázané výdaje.',
@@ -118,11 +118,8 @@ const trip: TranslationStrings = {
   'trip.settings.addonsHint': 'Zapněte nebo vypněte funkce jen pro tento výlet. Platí to pro všechny účastníky výletu.',
   'trip.addons.thisTripOnly': 'Jen tento výlet',
   'trip.form.coverTitle': 'Titulní obrázek',
-  'trip.form.coverHint': 'Zobrazí se na kartě cesty a nahoře v plánovači.',
   'trip.form.aboutTitle': 'Název a popis',
-  'trip.form.aboutHint': 'Jak se cesta jmenuje a o čem je.',
   'trip.form.whenTitle': 'Data a měna',
-  'trip.form.whenHint': 'Kdy cesta probíhá, v jaké měně se platí a kdy dostaneš připomínku.',
   'trip.tabs.journal': 'Deník',
   'trip.journal.title': 'Deník',
   'trip.journal.hint':

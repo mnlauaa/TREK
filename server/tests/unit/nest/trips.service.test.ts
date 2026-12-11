@@ -148,6 +148,7 @@ import { TripMembershipModule } from '../../../src/nest/trip-membership/trip-mem
 import { TripMembershipService } from '../../../src/nest/trip-membership/trip-membership.service';
 import { createTestModule, type TestModule } from '../../helpers/test-module';
 import { FakeRealtimeService } from '../../helpers/fake-realtime';
+import { passThroughPlaceChanges } from '../../helpers/place-changes';
 
 const realtime = new FakeRealtimeService();
 const broadcast = realtime.broadcastMock;
@@ -275,10 +276,9 @@ beforeAll(async () => {
   await createTestTripMembersRepo(testDb),
   await createTestDayAssignmentsRepo(testDb),
   await createTestCategoriesRepo(testDb),
-  await createTestTripsRepo(testDb),
-  await createTestBudgetItemsRepo(testDb),
+  await createTestTripsRepo(testDb), await createTestBudgetItemsRepo(testDb),
   { releaseValues: async () => [] } as never, // StorageReleaseService
-  buildPlaceImportService(),
+  buildPlaceImportService(), passThroughPlaceChanges(),
 );
   // SettingsService reads the trips a planner view may keep (#2639) through TripMembershipService,
   // which comes out of its own module instead of a constructor call here.
@@ -1411,7 +1411,7 @@ describe('TripsService wrapper helpers', () => {
       seen.push((testDb.prepare('SELECT currency FROM trips WHERE id = ?').get(trip.id) as { currency: string }).currency);
     });
     try {
-      await svc.update(trip.id, user.id, { currency: 'RUB' } as never, 'user');
+      await svc.update(trip.id, user.id, { currency: 'RUB' }, 'user');
       expect(prepareSpy).toHaveBeenCalledWith(trip.id, 'RUB');
       // The rebase reads the outgoing currency off the trip row, so it runs before the row moves.
       expect(applySpy).toHaveBeenCalledWith(trip.id, plan);
@@ -1447,8 +1447,9 @@ describe('TripsService wrapper helpers', () => {
     const trip = createTrip(testDb, user.id);
     const prepareSpy = vi.spyOn(budgetSvc, 'prepareCurrencyRebase');
     try {
-      await expect(svc.updateTrip(trip.id, user.id, { currency: 'USD' }, 'user')).rejects.toThrow(/Trip currency changed/);
-      expect(await storedFields(Trips, { id: trip.id }, ['currency'])).toEqual({ currency: 'EUR' });
+      await expect(svc.updateTrip(trip.id, user.id, { currency: 'USD', add_tags: ['Add'] }, 'user'))
+        .rejects.toThrow(/Trip currency changed/);
+      expect(await storedRow(Trips, { id: trip.id })).toMatchObject({ currency: 'EUR', tags_json: null });
       expect(prepareSpy).not.toHaveBeenCalled();
     } finally {
       prepareSpy.mockRestore();

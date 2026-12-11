@@ -1,7 +1,13 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, render as renderView, screen } from '@testing-library/react';
+import { Suspense } from 'react';
 import { NavigationType, type Location } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { skipNextRouteTransition, transitionKind, useRouteTransition } from './routeTransition';
+import {
+  skipNextRouteTransition,
+  transitionKind,
+  useRouteTransition,
+  type RouteTransitionMode,
+} from './routeTransition';
 
 const loc = (pathname: string, key = pathname): Location => ({ pathname, key, search: '', hash: '', state: null });
 
@@ -34,9 +40,9 @@ describe('useRouteTransition', () => {
     vi.unstubAllGlobals();
   });
 
-  function render(initial: Location, enabled = true) {
+  function render(initial: Location, mode: RouteTransitionMode = 'phone') {
     return renderHook(
-      ({ location, type }: { location: Location; type: NavigationType }) => useRouteTransition(location, type, enabled),
+      ({ location, type }: { location: Location; type: NavigationType }) => useRouteTransition(location, type, mode),
       { initialProps: { location: initial, type: NavigationType.Push } }
     );
   }
@@ -62,9 +68,48 @@ describe('useRouteTransition', () => {
     expect(start).not.toHaveBeenCalled();
     expect(hook.result.current.key).toBe('k2');
 
-    const off = render(loc('/dashboard'), false);
+    const off = render(loc('/dashboard'), 'off');
     off.rerender({ location: loc('/trips/2'), type: NavigationType.Push });
     expect(off.result.current.pathname).toBe('/trips/2');
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('cross-fades every change of page on the desktop, deeper ones too', async () => {
+    let marked: string | undefined;
+    start.mockImplementation((update: () => Promise<void>) => {
+      marked = document.documentElement.dataset.routeTransition;
+      const done = update();
+      return { finished: done, ready: done, updateCallbackDone: done, skipTransition: vi.fn() };
+    });
+    const hook = render(loc('/dashboard'), 'desktop');
+    await act(async () => {
+      hook.rerender({ location: loc('/trips/3'), type: NavigationType.Push });
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(marked).toBe('page');
+    expect(hook.result.current.pathname).toBe('/trips/3');
+  });
+
+  it('keeps the old page while the next one still loads when nothing animates', async () => {
+    delete (document as { startViewTransition?: unknown }).startViewTransition;
+    const pending = new Promise<never>(() => undefined);
+    function Page({ pathname }: { pathname: string }) {
+      if (pathname === '/slow') throw pending;
+      return <p>{pathname}</p>;
+    }
+    function Shell({ location }: { location: Location }) {
+      const shown = useRouteTransition(location, NavigationType.Push, 'desktop');
+      return (
+        <Suspense fallback={<p>loading</p>}>
+          <Page pathname={shown.pathname} />
+        </Suspense>
+      );
+    }
+    const view = renderView(<Shell location={loc('/dashboard')} />);
+    await act(async () => {
+      view.rerender(<Shell location={loc('/slow')} />);
+    });
+    expect(screen.getByText('/dashboard')).toBeInTheDocument();
+    expect(screen.queryByText('loading')).not.toBeInTheDocument();
   });
 });

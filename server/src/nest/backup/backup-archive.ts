@@ -1,6 +1,8 @@
 import { readEnv } from '../../app-config';
 import { openDatabase } from '../../db/connection';
 import { unknownMigrations } from '../../db/known-migrations';
+import { logWarn } from '../audit/audit-log.logger';
+import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/storage.types';
 
 import fs from 'fs';
 import path from 'path';
@@ -19,6 +21,24 @@ import unzipper from 'unzipper';
 const backupEnv = readEnv().backup;
 export const MAX_BACKUP_UPLOAD_SIZE = backupEnv.uploadLimitMb * 1024 * 1024; // compressed
 export const MAX_BACKUP_DECOMPRESSED_SIZE = backupEnv.maxDecompressedMb * 1024 * 1024;
+
+/**
+ * Create `dir` (and any missing parents) and make it owner-only. The chmod
+ * also tightens a directory an older release left behind with the default
+ * mode, and covers a umask that would have stripped bits from mkdir's mode.
+ * A filesystem without modes (vfat, a locked bind mount) refuses the chmod;
+ * that only warns, so it never stops a boot or a restore.
+ */
+export function ensureOwnerOnlyDir(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY_DIR_MODE });
+  try {
+    fs.chmodSync(dir, OWNER_ONLY_DIR_MODE);
+  } catch (err) {
+    const reason = (err as NodeJS.ErrnoException).code ?? String(err);
+    logWarn(`[backup] could not make ${dir} owner-only (${reason}); it keeps its current mode`);
+  }
+  return dir;
+}
 
 /** A refusal in the restore route's own words and status. */
 export interface ArchiveRefusal {
@@ -46,7 +66,7 @@ export async function extractBackupArchive(zipPath: string, extractDir: string):
     return { error: 'Backup exceeds the maximum decompressed size.', status: 400 };
   }
 
-  fs.mkdirSync(extractDir, { recursive: true });
+  ensureOwnerOnlyDir(extractDir);
   let decompressedBytes = 0;
   for (const entry of directory.files) {
     if (entry.type === 'Directory') continue;
@@ -56,11 +76,11 @@ export async function extractBackupArchive(zipPath: string, extractDir: string):
       fs.rmSync(extractDir, { recursive: true, force: true });
       return { error: 'Invalid backup: an entry path escapes the archive root.', status: 400 };
     }
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: OWNER_ONLY_DIR_MODE });
     try {
       await new Promise<void>((resolve, reject) => {
         const source = entry.stream();
-        const out = fs.createWriteStream(dest);
+        const out = fs.createWriteStream(dest, { mode: OWNER_ONLY_FILE_MODE });
         source.on('data', (chunk: Buffer) => {
           decompressedBytes += chunk.length;
           if (decompressedBytes > MAX_BACKUP_DECOMPRESSED_SIZE) {

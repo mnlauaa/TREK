@@ -1,4 +1,5 @@
 import type { APIRequestContext, Page } from '@playwright/test';
+import { E2E_BASE_URL } from '../../playwright.config';
 import { toggleAddon } from './external';
 import { pluginPackage, seededTrip } from './fixtures';
 
@@ -94,6 +95,7 @@ export async function ensureActivePlugin(api: APIRequestContext): Promise<boolea
   const { plugins = [] } = (await feed.json()) as { plugins?: { id: string }[] };
   if (plugins.length > 0) return false;
   const upload = await api.post('/api/admin/plugins/upload', {
+    headers: { Origin: E2E_BASE_URL },
     multipart: { file: { name: 'trip-doctor.tar.gz', mimeType: 'application/gzip', buffer: pluginPackage() } },
   });
   if (!upload.ok()) throw new Error(`could not upload the plugin: ${upload.status()} ${await upload.text()}`);

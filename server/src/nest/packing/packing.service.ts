@@ -1,4 +1,5 @@
 import { DomainError } from '../common/domain-error';
+import { foreignBringers, refuseForeignHandover } from './packing-handover';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@mikro-orm/nestjs';
 import { resolvePackedState, type TrekWsPayload, type TrekWsTripEventName } from '@trek/shared';
@@ -59,6 +60,7 @@ interface ImportItem {
   bag?: string;
   quantity?: number;
   is_private?: boolean;
+  owner_id?: number;
 }
 
 const BAG_COLORS = ['#6366f1', '#ec4899', '#f97316', '#10b981', '#06b6d4', '#8b5cf6', '#ef4444', '#f59e0b', '#3b82f6', '#84cc16', '#d946ef', '#14b8a6', '#f43f5e', '#a855f7', '#eab308', '#64748b'];
@@ -274,16 +276,19 @@ export class PackingService {
 
   async createItem(
     tripId: string | number,
-    data: { name: string; category?: string; checked?: boolean; quantity?: number; weight_grams?: number | null; bag_id?: number | null; is_private?: boolean; visibility?: PackingVisibility; recipient_ids?: number[] },
-    ownerId?: number,
+    data: { name: string; category?: string; checked?: boolean; quantity?: number; weight_grams?: number | null; bag_id?: number | null; is_private?: boolean; visibility?: PackingVisibility; recipient_ids?: number[]; owner_id?: number },
+    actingUserId?: number,
   ) {
     if (data.bag_id != null && !(await this.bagInTrip(tripId, data.bag_id))) return { invalidBag: true } as const;
     const qty = Math.max(1, Math.min(999, Number(data.quantity) || 1));
     const isPrivate = this.visibilityToPrivate(data.visibility, data.is_private);
+    const ownerId = data.owner_id ?? actingUserId;
 
     // The MAX read and the insert share the transaction, so two items added at
     // once cannot take the same position.
     const itemId = await this.uow.transactional(async () => {
+      const bringers = foreignBringers([{ ...data, is_private: isPrivate }], actingUserId);
+      await Promise.all(bringers.map((owner) => this.requireTripMember(tripId, owner)));
       const sortOrder = ((await this.itemsRepo.maxSortOrder(tripId)) ?? -1) + 1;
       const id = await this.itemsRepo.insertItem({
         trip_id: tripId,
@@ -313,53 +318,71 @@ export class PackingService {
   async updateItem(
     tripId: string | number,
     id: number,
-    data: { name?: string; checked?: number; category?: string; weight_grams?: number | null; bag_id?: number | null; quantity?: number; packed_quantity?: number | null; is_private?: boolean },
+    data: { name?: string; checked?: number; category?: string; weight_grams?: number | null; bag_id?: number | null; quantity?: number; packed_quantity?: number | null; is_private?: boolean; owner_id?: number },
     bodyKeys: string[],
     ifMatch?: string,
     actingUserId?: number,
   ): Promise<unknown | UpdateConflict | null> {
-    // Was a trip-scoped lookup, which let any member with packing_edit write to
-    // another member's restricted item (and read it back off the response).
-    const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
-    if (!item) return null;
+    // Bringer changes and privacy changes share the same write transaction.
+    return this.uow.transactional(async () => {
+      // Was a trip-scoped lookup, which let any member with packing_edit write to
+      // another member's restricted item (and read it back off the response).
+      const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
+      if (!item) return null;
 
-    // Optimistic concurrency (#1135): reject a stale offline overwrite. Absent
-    // token => unconditional update (back-compat with older clients).
-    if (ifMatch !== undefined && item.updated_at != null && String(item.updated_at) !== ifMatch) {
-      return { conflict: true, server: await this.itemsRepo.findById(id) };
-    }
+      // Optimistic concurrency (#1135): reject a stale offline overwrite. Absent
+      // token => unconditional update (back-compat with older clients).
+      if (ifMatch !== undefined && item.updated_at != null && String(item.updated_at) !== ifMatch) {
+        return { conflict: true, server: await this.itemsRepo.findById(id) };
+      }
 
-    // A non-null bag about to be bound must belong to this trip (#2154) — the
-    // FK alone let any member point an item at another trip's bag.
-    if (bodyKeys.includes('bag_id') && data.bag_id != null && !(await this.bagInTrip(tripId, data.bag_id))) {
-      return { invalidBag: true } as const;
-    }
+      // A non-null bag about to be bound must belong to this trip (#2154) — the
+      // FK alone let any member point an item at another trip's bag.
+      if (bodyKeys.includes('bag_id') && data.bag_id != null && !(await this.bagInTrip(tripId, data.bag_id))) {
+        return { invalidBag: true } as const;
+      }
 
-    // Privatizing an unowned (legacy) item stamps the acting user as its owner so
-    // the visibility filter still has someone to match (#858).
-    const claimOwner = bodyKeys.includes('is_private') && !!data.is_private && item.owner_id == null && actingUserId != null;
+      // Handing the item to another member or making it restricted (#3321): who sees a
+      // restricted item is its owner's call.
+      const newOwner = bodyKeys.includes('owner_id') && data.owner_id != null && data.owner_id !== item.owner_id ? data.owner_id : null;
+      refuseForeignHandover(item, data.is_private, newOwner, actingUserId);
+      if (newOwner != null) await this.requireTripMember(tripId, newOwner);
 
-    // The box and the packed count (#2296) are settled together, so a count
-    // that reaches the quantity ticks the item and a tick clears the count.
-    const quantity = bodyKeys.includes('quantity') ? Math.max(1, Math.min(999, Number(data.quantity) || 1)) : (item.quantity || 1);
-    const packed = resolvePackedState(
-      { checked: item.checked ? 1 : 0, packed_quantity: item.packed_quantity ?? null },
-      { bodyKeys, checked: data.checked, packed_quantity: data.packed_quantity, quantity },
-    );
+      // Privatizing an unowned (legacy) item stamps the acting user as its owner so
+      // the visibility filter still has someone to match (#858).
+      const claimOwner = newOwner == null && bodyKeys.includes('is_private') && !!data.is_private && item.owner_id == null && actingUserId != null;
 
-    await this.itemsRepo.update(id, {
-      name: [!!data.name, data.name || null],
-      checked: [true, packed.checked],
-      packed_quantity: [true, packed.packed_quantity],
-      category: [!!data.category, data.category || null],
-      weight_grams: [bodyKeys.includes('weight_grams'), data.weight_grams ?? null],
-      bag_id: [bodyKeys.includes('bag_id'), data.bag_id ?? null],
-      quantity: [true, quantity],
-      is_private: [bodyKeys.includes('is_private'), data.is_private ? 1 : 0],
-      owner_id: [claimOwner, actingUserId ?? null],
+      // The box and the packed count (#2296) are settled together, so a count
+      // that reaches the quantity ticks the item and a tick clears the count.
+      const quantity = bodyKeys.includes('quantity') ? Math.max(1, Math.min(999, Number(data.quantity) || 1)) : (item.quantity || 1);
+      const packed = resolvePackedState(
+        { checked: item.checked ? 1 : 0, packed_quantity: item.packed_quantity ?? null },
+        { bodyKeys, checked: data.checked, packed_quantity: data.packed_quantity, quantity },
+      );
+
+      await this.itemsRepo.update(id, {
+        name: [!!data.name, data.name || null],
+        checked: [true, packed.checked],
+        packed_quantity: [true, packed.packed_quantity],
+        category: [!!data.category, data.category || null],
+        weight_grams: [bodyKeys.includes('weight_grams'), data.weight_grams ?? null],
+        bag_id: [bodyKeys.includes('bag_id'), data.bag_id ?? null],
+        quantity: [true, quantity],
+        is_private: [bodyKeys.includes('is_private'), data.is_private ? 1 : 0],
+        owner_id: newOwner != null ? [true, newOwner] : [claimOwner, actingUserId ?? null],
+      });
+
+      if (newOwner != null) {
+        // The new bringer is no longer someone it is brought for, nor a second bringer.
+        await this.itemsRepo.deleteRecipient(id, newOwner);
+        await this.contributorsRepo.deleteOne(id, newOwner);
+      }
+
+      if (item.is_private === 0 && bodyKeys.includes('is_private') && data.is_private) {
+        await this.contributorsRepo.deleteForItem(id);
+      }
+      return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
     });
-
-    return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
   }
 
   // ── Three-tier sharing (#858): recipients, contributors, clone ───────────────
@@ -376,12 +399,12 @@ export class PackingService {
     visibility: PackingVisibility,
     recipientIds: number[],
   ) {
-    const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
-    if (!item) return null;
-    // The owner controls sharing; an unowned legacy item is claimed by the actor.
-    if (item.owner_id != null && item.owner_id !== actingUserId) return { forbidden: true as const };
+    return this.uow.transactional(async () => {
+      const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
+      if (!item) return null;
+      // The owner controls sharing; an unowned legacy item is claimed by the actor.
+      if (item.owner_id != null && item.owner_id !== actingUserId) return { forbidden: true as const };
 
-    await this.uow.transactional(async () => {
       // COALESCE(owner_id, ?) at the SQL level kept the existing owner if one was
       // set; passing the claim only when the pre-image had none reproduces that
       // exactly (nothing else touches owner_id inside this same transaction).
@@ -396,8 +419,8 @@ export class PackingService {
       }
       // Leaving the Common tier drops any co-contributors (they only apply to Common).
       if (visibility !== 'common') await this.contributorsRepo.deleteForItem(id);
+      return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
     });
-    return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
   }
 
   /**
@@ -407,26 +430,50 @@ export class PackingService {
    * with no pre-ORM Express precedent — #858 landed post-migration).
    */
   async addContributor(tripId: string | number, id: number, userId: number, actingUserId: number = userId) {
-    const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
-    if (!item || item.is_private !== 0) return null; // co-contribution is a Common-list concept
-    if (item.owner_id === userId) return null; // the bringer is already covering it
-    // Putting someone else down as a bringer (#3098) only reaches people on the trip.
-    if (userId !== actingUserId && !(await this.tripRosterIds(tripId)).has(userId)) return null;
-    await this.contributorsRepo.insertIgnore(id, userId);
-    return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
+    return this.uow.transactional(async () => {
+      const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
+      if (!item || item.is_private !== 0) return null; // co-contribution is a Common-list concept
+      if (item.owner_id === userId) return null; // the bringer is already covering it
+      // Putting someone else down as a bringer (#3098) only reaches people on the trip.
+      if (userId !== actingUserId && !(await this.tripRosterIds(tripId)).has(userId)) return null;
+      await this.contributorsRepo.insertIgnore(id, userId);
+      return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
+    });
   }
 
   /** `id: number` — same Plan 4 Task 8b (U6) narrowing as {@link addContributor}; `userId` here is the target being removed, not the acting viewer (`PackingController.removeContributor` now parses both `:id`/`:userId` via `toRowId` instead of a bare `Number.parseInt`). */
   async removeContributor(tripId: string | number, id: number, userId: number, actingUserId: number = userId) {
-    const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
-    if (!item) return null;
-    // On a Common item the owner is its first bringer, so taking them off the
-    // item has to clear the owner too; otherwise their avatar stuck for good (#3098).
-    await this.uow.transactional(async () => {
+    return this.uow.transactional(async () => {
+      const item = await this.itemsRepo.findVisibleInTrip(id, tripId, actingUserId);
+      if (!item) return null;
+      // On a Common item the owner is its first bringer, so taking them off the
+      // item has to clear the owner too; otherwise their avatar stuck for good (#3098).
       if (item.is_private === 0 && item.owner_id === userId) await this.itemsRepo.clearOwner(id);
       await this.contributorsRepo.deleteOne(id, userId);
+      return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
     });
-    return (await this.enrichItems([await this.itemsRepo.findById(id)]))[0];
+  }
+
+  /** Replace the bringers of a Common item without changing who may see it. */
+  async setBringers(tripId: string | number, itemId: number, userIds: number[], actingUserId: number) {
+    return this.uow.transactional(async () => {
+      const item = await this.itemsRepo.findVisibleInTrip(itemId, tripId, actingUserId);
+      if (!item || item.is_private !== 0) return null;
+      const bringers = await this.contributorsRepo.listForItems([itemId]);
+      const held = new Set([item.owner_id, ...bringers.map((c) => c.user_id)]);
+      const roster = await this.tripRosterIds(tripId);
+      if (userIds.some((id) => !held.has(id) && !roster.has(id))) {
+        throw new DomainError(400, 'Every bringer must be a trip member');
+      }
+
+      // The owner is the Common item's first bringer in the UI; left out, they are released as on REST.
+      const selected = new Set(userIds);
+      const contributors = [...selected].filter((id) => id !== item.owner_id);
+      if (item.owner_id != null && !selected.has(item.owner_id)) await this.itemsRepo.clearOwner(itemId);
+      await this.contributorsRepo.deleteExcept(itemId, contributors);
+      await this.contributorsRepo.insertManyIgnore(itemId, contributors);
+      return (await this.enrichItems([await this.itemsRepo.findById(itemId)]))[0];
+    });
   }
 
   /** True when the bag exists AND belongs to the trip — the referenced-id rule
@@ -498,10 +545,12 @@ export class PackingService {
 
   // ── Bulk Import ────────────────────────────────────────────────────────────
 
-  async bulkImport(tripId: string | number, items: ImportItem[], ownerId?: number) {
+  async bulkImport(tripId: string | number, items: ImportItem[], actingUserId?: number) {
     const created: any[] = [];
 
     await this.uow.transactional(async () => {
+      const owners = foreignBringers(items.filter((i) => i.name?.trim()), actingUserId);
+      await Promise.all(owners.map((ownerId) => this.requireTripMember(tripId, ownerId)));
       // Read inside the transaction, like createItem.
       let sortOrder = ((await this.itemsRepo.maxSortOrder(tripId)) ?? -1) + 1;
       for (const item of items) {
@@ -522,7 +571,7 @@ export class PackingService {
           weight_grams: weight,
           bag_id: bagId,
           is_private: item.is_private ? 1 : 0,
-          owner_id: ownerId ?? null,
+          owner_id: item.owner_id ?? actingUserId ?? null,
         });
         created.push(await this.itemsRepo.findById(newId));
       }
@@ -605,6 +654,13 @@ export class PackingService {
     // Plan 4 Task 3/4: `DatabaseService.rosterUserIds` inlined onto
     // `TripMembersRepository.rosterUserIds`.
     return await this.tripMembersRepo.rosterUserIds(tripId);
+  }
+
+  /** The bringer a request names has to be on the trip, as its owner or a member (#3321). */
+  private async requireTripMember(tripId: string | number, userId: number): Promise<void> {
+    if (!(await this.tripRosterIds(tripId)).has(userId)) {
+      throw new DomainError(400, 'The owner must be a trip member');
+    }
   }
 
   /** `bagId: number` (Plan 4 Task 8b, U6 — the program's gate-level id parsing carry: `PackingController.setBagMembers` parses `:bagId` once via `toRowId`; `packing.mcp.ts`'s Zod-typed `bagId`/`packing.rpc.ts`'s `rowIdParam()`-derived `bagId` were already numbers). */

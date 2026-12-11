@@ -9,14 +9,23 @@ import {
   type AiToolCall,
   type AiToolSpec,
 } from '../ai-connections/ai-chat-client.interface';
+import { createsBooking, withBookingConfirmation, type BookingConfirmation } from './assistant-booking-intent';
 import { activityOf, foundPlacesOf, googleIdsOf, weatherDayOf, weatherOf } from './assistant-cards.helpers';
 import type { TripCard } from './assistant-context';
 import { FOLLOW_UPS_ANSWER, followUpsOf } from './assistant-follow-ups';
+import { withChallengingHikeLimit } from './assistant-hike-intent';
 import { outputText } from './assistant-history';
 import { OPEN_TRIP_CHAT_TOOL } from './assistant-home';
 import { OPEN_JOURNEY_CHAT_TOOL } from './assistant-home-journeys';
 import { toolOutputForProvider } from './assistant-output';
-import { MAX_CARDS_PER_STEP, MAX_READS_PER_STEP, MAX_STEPS, MAX_WRITES_PER_STEP } from './assistant-tools.constants';
+import {
+  DIAGNOSTIC_PLACE_REFUSAL,
+  isDiagnosticPlaceWrite,
+  MAX_CARDS_PER_STEP,
+  MAX_READS_PER_STEP,
+  MAX_STEPS,
+  MAX_WRITES_PER_STEP,
+} from './assistant-tools.constants';
 import type { AssistantToolKind, ToolRun } from './assistant-tools.service';
 import type { AnswerInput } from './cards/card-types';
 import { answerCardOf } from './cards/registry';
@@ -26,6 +35,7 @@ import {
   ASSISTANT_PAGE_IMAGE,
   ASSISTANT_WEB_SEARCH_STEP,
   MAX_ASSISTANT_SOURCES,
+  assistantSourceTitle,
   type AssistantChangePreview,
   type AssistantErrorCode,
   type AssistantFollowUps,
@@ -34,6 +44,8 @@ import {
   type AssistantWeatherDay,
   type TrekCard,
 } from '@trek/shared';
+
+import { isDeepStrictEqual } from 'node:util';
 
 type ToolArgs = Record<string, unknown>;
 
@@ -113,6 +125,8 @@ export interface AgentDeps {
    * of to the user (a Studio turn's book check); null holds it as usual.
    */
   refusalOf?: (tool: string, args: ToolArgs) => Promise<string | null>;
+  bookingConfirmation?: BookingConfirmation | null;
+  challengingHike?: boolean;
   /** A Studio turn's page images; without it no image ever goes to the model. */
   vision?: AgentVision | null;
   /** Whether the model may search the web with its provider's own search (the admin's switch). */
@@ -139,6 +153,7 @@ interface AgentOutcome {
 }
 
 const TOO_MANY_CHANGES = `Too many changes in one step: propose at most ${MAX_WRITES_PER_STEP} at once.`;
+const CHANGE_ALREADY_PROPOSED = 'This exact change is already waiting for approval.';
 const TOO_MANY_LOOKUPS = `Too many lookups in one step: make at most ${MAX_READS_PER_STEP} at once.`;
 
 /** What a step collects while its calls run: its parts, and the weather its lookups found. */
@@ -190,6 +205,14 @@ const WRITE_THE_ANSWER =
   'these suggestions appear under it, so do not offer them again.';
 
 /**
+ * The same, for the step held to text. Claude Sonnet 5.5 and Opus 5.5 write
+ * what comes before a tool call into a hidden thinking block: a model that
+ * still means to offer its follow-ups after the answer hides that answer
+ * again, so it is told no call is open.
+ */
+const WRITE_THE_ANSWER_ONLY = `${WRITE_THE_ANSWER} No tool can be called in this reply: it is your answer, as text and nothing else.`;
+
+/**
  * A step that came back with nothing, or was cut off before a call was whole.
  * Models do that after many tool results (an empty end of turn) or when a plan
  * outgrows one answer. It gets one push; a second empty answer is an error the
@@ -201,7 +224,8 @@ const GO_ON =
 
 /** The push for an empty step after the ask for the answer: no calls are open to it any more. */
 const ANSWER_NOW =
-  'Your last reply came back empty, and the user still sees no answer. Write your answer to them now, as text.';
+  'Your last reply came back empty, and the user still sees no answer. Write your answer to them now, as text. ' +
+  'No tool can be called in this reply, and your suggestions already appear under the answer.';
 
 /**
  * Runs a read at once and records it: where it looks (streamed only), its
@@ -454,7 +478,7 @@ async function streamAnswer(turn: Turn, rowId: number): Promise<StepAnswer | Age
       else if (event.type === 'finish') answer.cutOff = event.reason === 'length';
       else if (event.type === 'web-search') answer.searches.push(searchStep(deps, w, event.query));
       else if (event.type === 'source' && answer.sources.length < MAX_ASSISTANT_SOURCES) {
-        answer.sources.push({ url: event.source.url.slice(0, 2000), title: event.source.title.slice(0, 200) });
+        answer.sources.push({ url: event.source.url.slice(0, 2000), title: assistantSourceTitle(event.source.title) });
       }
     }
     return answer;
@@ -486,16 +510,27 @@ async function streamAnswer(turn: Turn, rowId: number): Promise<StepAnswer | Age
 async function runCalls(turn: Turn, calls: AiToolCall[], collected: StepParts): Promise<HeldCall[]> {
   const { deps, w, signal } = turn;
   const writes = calls.filter((call) => deps.tools.kindOf(call.name, call.args) === 'write').length;
+  const onlyBooking = calls.filter((call) => createsBooking(call.name)).length === 1;
   const held: HeldCall[] = [];
   let reads = 0;
   const runOne = async (call: AiToolCall): Promise<void> => {
     if (signal.aborted) return;
     const kind = deps.tools.kindOf(call.name, call.args);
     let prepared = kind ? deps.tools.pinArgs(call.name, call.args) : { error: `Unknown tool: ${call.name}` };
+    if (!('error' in prepared)) {
+      prepared = { args: withChallengingHikeLimit(call.name, prepared.args, deps.challengingHike) };
+    }
     const unknownPlace = 'error' in prepared ? null : placeIdRefusal(call.name, prepared.args, turn.knownPlaceIds);
     if (unknownPlace) prepared = { error: unknownPlace };
     if (kind === 'write' && !('error' in prepared)) {
-      const refused = await deps.refusalOf?.(call.name, prepared.args);
+      const args = withBookingConfirmation(call.name, prepared.args, deps.bookingConfirmation, onlyBooking);
+      prepared = { args };
+      const duplicate = held.some((change) => change.toolName === call.name && isDeepStrictEqual(change.args, args));
+      const refused = isDiagnosticPlaceWrite(call.name, args)
+        ? DIAGNOSTIC_PLACE_REFUSAL
+        : duplicate
+          ? CHANGE_ALREADY_PROPOSED
+          : await deps.refusalOf?.(call.name, args);
       if (refused) prepared = { error: refused };
     }
     if (kind === 'read' && !('error' in prepared)) reads += 1;
@@ -598,12 +633,12 @@ async function askForTheAnswer(turn: Turn, rowId: number, step: StepRecord & { a
   turn.askedForAnswer = true;
   turn.textOnlyNext = true;
   turn.followUps = followUpsOf(asks[asks.length - 1].args);
-  const parts = [...step.parts, ...asks.map((call) => ({ ...answeredAsk(call), result: WRITE_THE_ANSWER }))];
+  const parts = [...step.parts, ...asks.map((call) => ({ ...answeredAsk(call), result: WRITE_THE_ANSWER_ONLY }))];
   await turn.deps.store.saveStep(rowId, { parts, providerState }, 'complete');
   turn.w.finishStep();
   turn.history.push({ role: 'assistant', text: '', toolCalls: asks, providerState });
   for (const call of asks) {
-    turn.history.push({ role: 'tool', toolCallId: call.id, name: call.name, output: WRITE_THE_ANSWER });
+    turn.history.push({ role: 'tool', toolCallId: call.id, name: call.name, output: WRITE_THE_ANSWER_ONLY });
   }
   return null;
 }
@@ -672,7 +707,11 @@ async function runStep(turn: Turn, step: number): Promise<AgentOutcome | null> {
     return outcomeOf(turn, 'failed', 'empty_answer');
   }
   // Every call is answered, so the provider's own record of the step stays whole when it is replayed.
-  parts.push(...asks.map((call) => answeredAsk(call)));
+  // Follow-ups beside other calls with no words before them: the answer they were meant for is hidden
+  // in the model's thinking, so they are told none was seen, and their chips wait for the answer.
+  const unseen = asks.length > 0 && !text.trim();
+  if (unseen) turn.followUps = followUpsOf(asks[asks.length - 1].args);
+  parts.push(...asks.map((call) => (unseen ? { ...answeredAsk(call), result: WRITE_THE_ANSWER } : answeredAsk(call))));
   if (received.length === 0) {
     const followUps = asks.length > 0 ? followUpsOf(asks[asks.length - 1].args) : turn.followUps;
     if (followUps) {

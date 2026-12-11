@@ -458,6 +458,7 @@ export const PLUGIN_ENTITY_FIELDS = {
     'is_owner',
     'owner_username',
     'shared_count',
+    'tags',
   ],
   place: [
     'id',

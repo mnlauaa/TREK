@@ -1,9 +1,15 @@
+import { ADDON_IDS } from '../../addons';
 import type { User } from '../../types';
+import { AddonGuard } from '../addons/addon.guard';
+import { RequireAddon } from '../addons/require-addon.decorator';
 import { CurrentUser } from '../auth-core/current-user.decorator';
 import { JwtAuthGuard } from '../auth-core/jwt-auth.guard';
+import { ResponseContract } from '../common/response-contract';
 import { rowId } from '../common/row-id.pipe';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { AtlasFlightsService } from './atlas-flights.service';
 import { getRegionGeoGz, getRegionGeoJson } from './atlas-geo';
+import { AtlasPeopleService, ATLAS_PEOPLE_MAX } from './atlas-people.service';
 import { AtlasWritesService } from './atlas-writes.service';
 import { AtlasMarkRegionDto, AtlasCreateBucketItemDto, AtlasUpdateBucketItemDto } from './atlas.dto';
 import { AtlasService, BucketItemExistsError } from './atlas.service';
@@ -23,7 +29,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { regionGeoParamsSchema } from '@trek/shared';
+import { atlasFlightsResponseSchema, atlasPeopleResponseSchema, regionGeoParamsSchema } from '@trek/shared';
 import type { AtlasLocateResponse, RegionGeoParams } from '@trek/shared';
 
 import type { Response } from 'express';
@@ -40,8 +46,9 @@ import path from 'node:path';
  * missing/invalid field 400s in the ZodValidationPipe envelope (the former
  * hand-rolled 'name and country_code are required' — the todo/places trade);
  * the whitespace-only bucket name keeps its legacy 'Name is required' 400.
- * No addon gate — the legacy route has none, so adding one would break
- * clients when the addon is off. The one status the legacy route never sent is
+ * No addon gate on the legacy routes, so clients keep working when the addon
+ * is off; /people and /flights came with the globe and follow the addon like
+ * their MCP twins. The one status the legacy route never sent is
  * the bucket-list 409: adding the same wish twice used to append a second row
  * (#1898). The writes go through AtlasWritesService, which tells the user's
  * other tabs (`atlas:changed`); X-Socket-Id leaves out the tab that asked.
@@ -52,17 +59,46 @@ export class AtlasController {
   constructor(
     private readonly atlas: AtlasService,
     private readonly writes: AtlasWritesService,
+    private readonly flightMap: AtlasFlightsService,
+    private readonly peopleService: AtlasPeopleService,
   ) {}
 
+  /**
+   * Other travellers of this instance for the comparison and the ranking: counts and
+   * visited countries of the ids asked for, leaving out whoever hid themselves, and
+   * nobody while the admin has switched the comparison off (`atlas_compare_enabled`).
+   */
+  @Get('people')
+  @UseGuards(AddonGuard)
+  @RequireAddon(ADDON_IDS.ATLAS, 'Atlas')
+  @ResponseContract(atlasPeopleResponseSchema)
+  async people(@Query('ids') ids: string | undefined) {
+    const list = String(ids ?? '')
+      .split(',')
+      .filter((x) => /^\d{1,10}$/.test(x))
+      .map(Number)
+      .slice(0, ATLAS_PEOPLE_MAX);
+    return { people: await this.peopleService.people(list) };
+  }
+
+  /** The flight map: the user's flown routes folded by airport pair (#2642). */
+  @Get('flights')
+  @UseGuards(AddonGuard)
+  @RequireAddon(ADDON_IDS.ATLAS, 'Atlas')
+  @ResponseContract(atlasFlightsResponseSchema)
+  async flights(@CurrentUser() user: User) {
+    return this.flightMap.flights(user.id);
+  }
+
   @Get('stats')
-  async stats(@CurrentUser() user: User) {
-    return this.atlas.stats(user.id);
+  async stats(@CurrentUser() user: User, @Query('offline') offline?: string) {
+    return offline === '1' ? this.atlas.stats(user.id, true) : this.atlas.stats(user.id);
   }
 
   @Get('regions')
   @Header('Cache-Control', 'no-cache, no-store')
-  async regions(@CurrentUser() user: User) {
-    return this.atlas.visitedRegions(user.id);
+  async regions(@CurrentUser() user: User, @Query('offline') offline?: string) {
+    return offline === '1' ? this.atlas.visitedRegions(user.id, true) : this.atlas.visitedRegions(user.id);
   }
 
   /**

@@ -258,7 +258,44 @@ describe('useRoadtripStopEdits', () => {
     const third = renderEdits({ poi: hit({ category: 'hotel' }), dayId: 1, position: 1, dayNumber: 1 })
     await act(async () => { await third.result.current.saveStopDraftAsNight({ endDayId: 2, checkIn: '', checkOut: '' }) })
     expect(create).toHaveBeenCalledTimes(2)
-    expect(third.result.current.stopDraft).toBeNull()
+    expect(third.result.current.stopDraft).not.toBeNull()
+    expect(toast.error).toHaveBeenLastCalledWith('common.unknownError')
+  })
+
+  it('reuses the inserted stop when saving an overnight stay is retried', async () => {
+    const create = vi.spyOn(accommodationsApi, 'create')
+      .mockRejectedValueOnce(new Error('Stay could not be saved'))
+      .mockResolvedValueOnce({})
+    const draft = { poi: hit({ category: 'hotel' }), dayId: 1, position: 1, dayNumber: 1 }
+    const { result } = renderEdits(draft)
+    const night = { endDayId: 2, checkIn: '15:00', checkOut: '' }
+
+    await act(async () => { await result.current.saveStopDraftAsNight(night) })
+    expect(result.current.stopDraft).toBe(draft)
+    expect(toast.error).toHaveBeenCalledWith('Stay could not be saved')
+
+    await act(async () => { await result.current.saveStopDraftAsNight(night) })
+    expect(actions.addPlace).toHaveBeenCalledTimes(1)
+    expect(actions.assignPlaceToDay).toHaveBeenCalledTimes(1)
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenLastCalledWith(42, { place_id: 900, start_day_id: 1, end_day_id: 2, check_in: '15:00' })
+    expect(result.current.stopDraft).toBeNull()
+  })
+
+  it('keeps the saved night when a later route write has to be retried', async () => {
+    const create = vi.spyOn(accommodationsApi, 'create').mockResolvedValue({})
+    vias.reanchor.mockRejectedValueOnce(new Error('Route could not be saved'))
+    const draft = { poi: hit({ category: 'hotel' }), dayId: 1, position: 1, dayNumber: 1 }
+    const { result } = renderEdits(draft)
+    const night = { endDayId: 2, checkIn: '', checkOut: '' }
+
+    await act(async () => { await result.current.saveStopDraftAsNight(night) })
+    expect(result.current.stopDraft).toBe(draft)
+
+    await act(async () => { await result.current.saveStopDraftAsNight(night) })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(vias.reanchor).toHaveBeenCalledTimes(2)
+    expect(result.current.stopDraft).toBeNull()
   })
 
   it('FE-TP-STOPEDITS-008: an existing stop kept as a night books it, or moves the booking it has', async () => {
@@ -303,9 +340,9 @@ describe('useRoadtripStopEdits', () => {
     await act(async () => {
       await result.current.setRoadtripStopKind(3, null)
       await result.current.setRoadtripStopFill(3, null)
-      await expect(result.current.setRoadtripStay(3, 45)).rejects.toThrow('gone')
+      await expect(result.current.setRoadtripStay(3, 45)).resolves.toBe(false)
     })
-    expect(toast.error.mock.calls.map(call => call[0])).toEqual(['locked', 'common.unknownError'])
+    expect(toast.error.mock.calls.map(call => call[0])).toEqual(['locked', 'common.unknownError', 'gone'])
 
     allowed = false
     rerender()
@@ -478,13 +515,13 @@ describe('useRoadtripStopEdits', () => {
       await result.current.saveStopDraftAsNight({ endDayId: 2, checkIn: '', checkOut: '' })
       await result.current.setRoadtripStopKind(3, 'fuel')
       await result.current.setRoadtripStopFill(3, 40)
-      await expect(result.current.setRoadtripStay(3, 15)).rejects.toBe('?')
+      await expect(result.current.setRoadtripStay(3, 15)).resolves.toBe(false)
       await result.current.reorderRoadtripStop(1, 14, 0)
       await result.current.moveRoadtripStopToDay(1, 13, 2, 1)
     })
     expect(toast.error.mock.calls.map(call => call[0])).toEqual([
       'common.unknownError', 'no room', 'common.unknownError', 'locked',
-      'common.unknownError', 'common.unknownError',
+      'common.unknownError', 'common.unknownError', 'common.unknownError',
     ])
   })
 
@@ -515,6 +552,15 @@ describe('useRoadtripStopEdits', () => {
       const [first, second] = useTripStore.getState().assignments['5']
       expect(stayOf(first)).toBe(45)
       expect(stayOf(second)).toBe(0)
+    })
+
+    it('keeps the place default when the saved visit is no longer present', async () => {
+      const { result } = renderEdits()
+
+      await expect(result.current.setRoadtripStay(70, 0, 52)).resolves.toBe(false)
+
+      expect(actions.updatePlace).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith('common.unknownError')
     })
 
     it('FE-TP-STOPEDITS-018: the stop popup writes the kind on the place and the stay on the visit it was opened on', async () => {

@@ -11,6 +11,7 @@ interface CurrencySelectProps {
   availableCurrencies?: readonly string[];
   currentCurrency?: string | null;
   specialOptions?: readonly CurrencyOption[];
+  ariaLabel?: string;
   placeholder?: string;
   searchable?: boolean;
   style?: CSSProperties;
@@ -25,6 +26,7 @@ export default function CurrencySelect({
   availableCurrencies = FRANKFURTER_CURRENCIES,
   currentCurrency = value,
   specialOptions,
+  ariaLabel,
   placeholder,
   searchable = true,
   style,
@@ -49,6 +51,7 @@ export default function CurrencySelect({
       value={value}
       onChange={(next) => onChange(String(next))}
       options={options}
+      ariaLabel={ariaLabel}
       placeholder={placeholder}
       searchable={searchable}
       style={style}

@@ -3,6 +3,7 @@ import { TrekPhotos } from '../../db/entities/TrekPhotos.entity';
 import type { JourneysRepository } from '../../db/repositories/Journeys.repository';
 import type { TrekPhotosRepository } from '../../db/repositories/TrekPhotos.repository';
 import { logWarn } from '../audit/audit-log.logger';
+import { boundedJpegOptions, PUBLIC_RASTER_BUDGET, readBoundedRasterFile } from '../common/bounded-raster';
 import { StorageService } from '../storage/storage.service';
 import { StorageNotFoundError, type ServedCategory } from '../storage/storage.types';
 import { redactLocationInFile } from './media-redact';
@@ -188,7 +189,11 @@ export class PublicMediaService {
     if (!REENCODABLE_EXTENSIONS.has(extension)) return false;
     try {
       // Jimp applies the EXIF orientation on read, so the copy shows upright without it.
-      const image = await this.storage.withLocalFile(category, name, (source) => Jimp.read(source));
+      const source = await this.storage.withLocalFile(category, name, (file) =>
+        readBoundedRasterFile(file, PUBLIC_RASTER_BUDGET),
+      );
+      if (!source) return false;
+      const image = await Jimp.read(source.bytes, boundedJpegOptions(PUBLIC_RASTER_BUDGET));
       await image.write(spool as Parameters<typeof image.write>[0]);
       return true;
     } catch {

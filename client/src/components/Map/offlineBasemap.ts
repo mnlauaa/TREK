@@ -1,6 +1,8 @@
 import { OFM_DARK, OFM_POSITRON } from '../../constants/mapDefaults';
 import { isNativeIos } from '../../native/platform';
+import { hasGlRasterCache } from '../../sync/glTileCache';
 import { isOfflineForbiddenTemplate, isVectorStyle } from '../../utils/tileUrl';
+import { isGlRasterStyle, type GlStyle } from './glBasemap';
 import { normalizeStyleForProvider, type GlMapProvider } from './glProviders';
 
 /**
@@ -22,12 +24,18 @@ export function offlineStyleFor(dark: boolean): string {
 }
 
 /**
- * Whether a GL map can be drawn offline as configured. Only MapLibre on one of
- * the stored styles can: Mapbox has nothing stored to draw from, and another
- * OpenFreeMap style lacks its sprite and glyphs offline.
+ * Whether a GL map can be drawn offline as configured. Only MapLibre can, on
+ * one of the stored styles (another OpenFreeMap style lacks its sprite and
+ * glyphs offline) or on a raster template the worker caches with CORS. Mapbox
+ * has nothing stored to draw from. `style` is the map's resolved style.
  */
-export function glWorksOffline(provider: GlMapProvider, maplibreStyle: string | null | undefined): boolean {
-  return provider === 'maplibre-gl' && OFFLINE_STYLES.includes(normalizeStyleForProvider('maplibre-gl', maplibreStyle));
+export function glWorksOffline(provider: GlMapProvider, style: GlStyle | null | undefined): boolean {
+  if (provider !== 'maplibre-gl') return false;
+  if (isGlRasterStyle(style)) {
+    const template = style.metadata['trek:template'];
+    return leafletWorksOffline(template) && hasGlRasterCache(template);
+  }
+  return OFFLINE_STYLES.includes(normalizeStyleForProvider('maplibre-gl', style));
 }
 
 /**

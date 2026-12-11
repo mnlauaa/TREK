@@ -172,7 +172,7 @@ describe('CostsPanel — settlements in the ledger', () => {
     )
     render(<CostsPanel tripId={1} tripMembers={tripMembers} />)
     await screen.findByText('Hotel')
-    expect(screen.getByText('Unfinished')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Unfinished' })).toBeInTheDocument()
   })
 
   // ── Notes on an expense (#1658) ────────────────────────────────────────────
@@ -943,13 +943,14 @@ describe('CostsPanel — overview', () => {
     expect(labels).toEqual(['Food & drink', 'Transport'])
     expect(within(breakdown).getByText('90 €')).toBeInTheDocument()
     expect(within(breakdown).getByText('30 €')).toBeInTheDocument()
-  })
+  });
 
-  it('FE-W5COSTS-006: an empty trip shows the empty ledger and the empty breakdown', async () => {
+  it('FE-W5COSTS-006: an empty trip shows the empty ledger without a total or category breakdown', async () => {
     mount([])
 
     expect(await screen.findByText('No expenses yet. Add your first one.')).toBeInTheDocument()
-    expect(screen.getByText('No expenses yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Total trip spend' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'By category' })).toBeNull()
     expect(await screen.findByText("Everyone's square")).toBeInTheDocument()
   })
 
@@ -2136,7 +2137,7 @@ describe('CostsPanel — negative amounts (#2176)', () => {
     mount([expense({ id: 320, name: 'Pending refund', category: 'misc', total_price: -50, payers: [], members: [{ user_id: 1, username: 'alice' }] })])
 
     await screen.findByText('Pending refund')
-    expect(screen.getByText('Unfinished')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Unfinished' })).toBeInTheDocument()
   })
 
   it('FE-W5COSTS-070: the category breakdown nets refunds and keeps a net-negative category listed', async () => {

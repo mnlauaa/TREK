@@ -92,7 +92,7 @@ const trip: TranslationStrings = {
   'transit.durationLabel': 'Durasi',
   'transit.transfersLabel': 'Transit',
   'transit.walkLabel': 'Jalan kaki',
-  'transit.searchHint': 'Cari koneksi nyata dan tambahkan langsung ke hari itu — data melalui Transitous.',
+  'transit.searchHint': 'Cari koneksi nyata dan tambahkan langsung ke hari itu.',
   'trip.confirm.deletePlaceNight': 'Ini juga menghapus penginapan yang dipesan di “{name}”.',
   'trip.confirm.deletePlaceBooked':
     'Ini juga menghapus penginapan yang dipesan di “{name}”, pemesanan “{booking}”, dan pengeluaran yang terkait.',
@@ -110,11 +110,8 @@ const trip: TranslationStrings = {
     'Aktifkan atau nonaktifkan fitur hanya untuk perjalanan ini. Berlaku untuk semua orang di perjalanan.',
   'trip.addons.thisTripOnly': 'Hanya perjalanan ini',
   'trip.form.coverTitle': 'Gambar sampul',
-  'trip.form.coverHint': 'Tampil di kartu perjalanan dan di bagian atas perencana.',
   'trip.form.aboutTitle': 'Nama dan deskripsi',
-  'trip.form.aboutHint': 'Apa nama perjalanan dan tentang apa.',
   'trip.form.whenTitle': 'Tanggal dan mata uang',
-  'trip.form.whenHint': 'Kapan perjalanan berlangsung, mata uang yang dipakai, dan kapan kamu diingatkan.',
   'trip.tabs.journal': 'Jurnal',
   'trip.journal.title': 'Jurnal',
   'trip.journal.hint':

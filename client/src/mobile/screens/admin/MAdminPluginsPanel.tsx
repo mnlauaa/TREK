@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useFormatDate } from '../../../hooks/useDateFormat'
 import MPluginVersionDate from './MPluginVersionDate'
-import { Blocks, AlertTriangle, PackageOpen, RefreshCw, Trash2, Download, Bug, X, ShieldCheck, UploadCloud, ArrowUpCircle, Github, ExternalLink, ChevronDown, Check, Lock, Search, Link2, KeyRound, ShieldAlert, SlidersHorizontal, ArrowUpDown, CircleDot, MoreHorizontal, RotateCw, Database, Globe, Info, History, PauseCircle, Puzzle, Bot, ListChecks } from 'lucide-react'
+import { Blocks, AlertTriangle, PackageOpen, RefreshCw, Trash2, Download, Bug, X, ShieldCheck, UploadCloud, ArrowUpCircle, ExternalLink, ChevronDown, Check, Lock, Search, Link2, KeyRound, ShieldAlert, SlidersHorizontal, ArrowUpDown, CircleDot, MoreHorizontal, RotateCw, Database, Globe, Info, History, PauseCircle, Puzzle, Bot, ListChecks } from 'lucide-react'
 import PluginIcon from '../../../components/shared/PluginIcon'
+import { Github } from '../../../components/shared/legacyLucideIcons'
 import { type RangeWarning } from '../../../components/Admin/useRangeBypass'
 import { deriveCaps } from '../../../components/Admin/pluginCaps'
 import PluginPoiCategoryList from '../../../components/Admin/PluginPoiCategoryList'
@@ -188,7 +189,7 @@ export default function MAdminPluginsPanel() {
           </div>
           <input value={linkPath} onChange={(e) => setLinkPath(e.target.value)} spellCheck={false}
             placeholder={t('admin.plugins.devLinkPathPlaceholder')}
-            className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-sheetop)] px-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint" />
+            className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-sheetop)] px-3 text-[0.84375rem] text-m-ink outline-none trek-field-focus placeholder:text-m-faint" />
           <MAdminButton onClick={() => void linkLocal()} disabled={!linkPath.trim() || busy === '__link'} className="self-start">
             <Link2 size={13} /> {t('admin.plugins.devLinkButton')}
           </MAdminButton>
@@ -218,7 +219,7 @@ export default function MAdminPluginsPanel() {
             <input
               value={q} onChange={e => setQ(e.target.value)} type="search"
               enterKeyHint="search" placeholder={t('admin.plugins.searchPlaceholder')}
-              className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] ps-9 pe-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint focus:border-[color:var(--m-faint)]"
+              className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] ps-9 pe-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint trek-field-focus"
             />
           </div>
 
@@ -400,7 +401,7 @@ export default function MAdminPluginsPanel() {
                     value={egressDraft}
                     onChange={e => setEgressDraft(e.target.value)}
                     placeholder="gotify.example.com"
-                    className="h-[42px] min-w-0 flex-1 rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] px-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint focus:border-[color:var(--m-faint)]"
+                    className="h-[42px] min-w-0 flex-1 rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] px-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint trek-field-focus"
                   />
                   <MAdminButton
                     disabled={egressSaving || !egressDraft.trim()}
@@ -450,7 +451,7 @@ export default function MAdminPluginsPanel() {
                       placeholder={f.placeholder || ''}
                       autoComplete={f.secret ? 'new-password' : 'off'}
                       onChange={e => settings.setValue(f.key, e.target.value)}
-                      className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] px-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint focus:border-[color:var(--m-faint)]"
+                      className="h-[42px] w-full rounded-xl border border-[color:var(--m-rowbr)] bg-[color:var(--m-ic)] px-3 text-[0.84375rem] text-m-ink outline-none placeholder:text-m-faint trek-field-focus"
                     />
                   )}
                   {f.hint && <span className="mt-1 block font-geist text-[0.625rem] text-m-faint">{f.hint}</span>}

@@ -115,7 +115,7 @@ export default function CostsToolbar({ dateMeta, people, me, colorFor, canEdit, 
       )}
       {filters && (
         <>
-          <label className="flex h-9 w-[200px] items-center gap-2 rounded-[10px] bg-surface-card px-3 text-content-faint focus-within:ring-2 focus-within:ring-[color:var(--text-primary)]">
+          <label className="flex h-9 w-[200px] items-center gap-2 rounded-[10px] bg-surface-card px-3 text-content-faint focus-within:ring-2 focus-within:ring-accent">
             <Search size={14} strokeWidth={2} className="flex-none" />
             <input
               ref={searchRef}
@@ -206,7 +206,7 @@ function FilterMenu(f: CostsFilterProps & { splitting: boolean }) {
         </button>
       </Tooltip>
       {open && (
-        <div role="menu" onKeyDown={e => { if (e.key === 'Escape') close() }} className="absolute end-0 top-11 z-30" style={{ ...POPOVER, width: 310 }}>
+        <div role="menu" tabIndex={-1} onKeyDown={e => { if (e.key === 'Escape') close() }} className="absolute end-0 top-11 z-30" style={{ ...POPOVER, width: 310 }}>
           {f.splitting && <>
           <div className="mx-1.5 mb-1 mt-1.5 flex rounded-[10px] bg-surface-tertiary p-[3px]">
             {owners.map(([o, label]) => (

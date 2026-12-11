@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { MikroORM } from '@mikro-orm/core';
 import { InjectRepository } from '@mikro-orm/nestjs';
 import { CONTINENT_MAP, strongerVisitStatus, todayUtc, tripVisitStatus, VisitStatus } from '@trek/shared';
-import type { AtlasLocateResponse } from '@trek/shared';
+import { isAtlasRegionCode, type AtlasLocateResponse } from '@trek/shared';
 import { UnitOfWork } from '../database/unit-of-work';
 import { withRequestContext } from '../database/request-context';
 import { BucketList } from '../../db/entities/BucketList.entity';
@@ -37,7 +37,8 @@ import type { RegionInfo } from './atlas-geo';
 import { isCountryName } from './known-countries';
 import { cityFromAddress } from './city-from-address';
 import { transferEndpointIds } from './transfer-endpoints';
-import { countryVisitDates } from './visit-dates';
+import { countryVisitDates, daysBetween } from './visit-dates';
+import { atlasCountryOfflineState, type AtlasRegionRow } from './atlas-offline-state';
 import { placeCountryResolver } from './place-countries';
 import { haversineKm } from '../common/geo';
 import { CountryVisits, latestPerCoordinate } from './atlas-visit-order';
@@ -50,17 +51,6 @@ type CachedRegionRow = LocatedPlace & { country_code: string; region_code: strin
 
 /** How many cached rows the #2527 repair checks before it lets other work run. */
 const REPAIR_YIELD_EVERY = 200;
-
-/**
- * Whole days from `today` to `isoDate`, both `YYYY-MM-DD` in UTC: the legacy
- * `CAST(julianday(start_date) - julianday(date('now')) AS INTEGER)` (#2542),
- * truncated toward zero the same way.
- */
-function daysBetween(today: string, isoDate: string): number {
-  const from = Date.parse(`${today.slice(0, 10)}T00:00:00Z`);
-  const to = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
-  return Math.trunc((to - from) / 86_400_000);
-}
 
 /**
  * A reservation endpoint plus the two booking columns that decide whether it may
@@ -135,7 +125,7 @@ function blankToNull(value: string | null | undefined): string | null {
  */
 export function bucketRegionCode(region: string | null | undefined, country: string | null): string | null {
   const code = blankToNull(region)?.toUpperCase() ?? null;
-  if (!code || !country || !/^[A-Z]{2}-[A-Z0-9]{1,8}$/.test(code)) return null;
+  if (!code || !country || !isAtlasRegionCode(code)) return null;
   return code.startsWith(`${country.toUpperCase()}-`) ? code : null;
 }
 
@@ -327,16 +317,23 @@ export class AtlasService {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
-  async stats(userId: number) {
+  async stats(userId: number, includeOfflineState = false) {
     const trips = await this.getUserTrips(userId);
     const tripIds = trips.map((t) => t.id);
 
     if (tripIds.length === 0) {
       const hiddenOnly = await this.getHiddenCountries(userId);
-      const manualCountryCodes = await this.visitedCountries.listCodesForUser(userId); // AT5
-      const countries = manualCountryCodes
-        .filter((code) => !hiddenOnly.has(code))
-        .map((code) => ({ code, placeCount: 0, tripCount: 0, firstVisit: null, lastVisit: null }));
+      const marks = await this.visitedCountries.listMarksForUser(userId); // AT5
+      const countries = marks
+        .filter((mark) => !hiddenOnly.has(mark.country_code))
+        .map((mark) => ({
+          code: mark.country_code,
+          placeCount: 0,
+          tripCount: 0,
+          firstVisit: null,
+          lastVisit: null,
+          ...atlasCountryOfflineState(includeOfflineState, mark.source, null),
+        }));
       return {
         countries,
         trips: [],
@@ -375,9 +372,9 @@ export class AtlasService {
 
     let totalDays = 0;
     for (const trip of trips) {
-      if (trip.start_date && trip.end_date) {
+      if (tripStatus.get(trip.id) === 'visited' && trip.start_date && trip.end_date) {
         const start = new Date(trip.start_date);
-        const end = new Date(trip.end_date);
+        const end = new Date(trip.end_date < now ? trip.end_date : now);
         const diff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
         if (diff > 0) totalDays += diff;
       }
@@ -405,8 +402,9 @@ export class AtlasService {
     const hidden = await this.getHiddenCountries(userId);
 
     // Merge manually marked countries
-    const manualCountryCodes = await this.visitedCountries.listCodesForUser(userId); // AT7
-    for (const code of manualCountryCodes) {
+    const marks = await this.visitedCountries.listMarksForUser(userId); // AT7
+    const markSources = new Map(marks.map((mark) => [mark.country_code, mark.source]));
+    for (const code of markSources.keys()) {
       if (hidden.has(code)) continue;
       const existing = countries.find((c) => c.code === code);
       if (existing) {
@@ -547,9 +545,14 @@ export class AtlasService {
     const firstYear = tripYears.size > 0 ? Math.min(...tripYears) : null;
 
     return {
-      countries,
+      countries: includeOfflineState
+        ? countries.map((c) => ({
+            ...c,
+            ...atlasCountryOfflineState(true, markSources.get(c.code), countrySet.get(c.code)?.status ?? null),
+          }))
+        : countries,
       stats: {
-        totalTrips: trips.length,
+        totalTrips: trips.filter((t) => tripStatus.get(t.id) === 'visited').length,
         totalPlaces: footprint.totalPlaces,
         totalCountries: visited.length,
         totalCountriesPlanned: planned.length,
@@ -747,12 +750,7 @@ export class AtlasService {
 
   // ── Visited regions ───────────────────────────────────────────────────────
 
-  async visitedRegions(userId: number): Promise<{
-    regions: Record<
-      string,
-      { code: string; name: string; placeCount: number; status: VisitStatus; manuallyMarked?: boolean }[]
-    >;
-  }> {
+  async visitedRegions(userId: number, includeOfflineState = false): Promise<{ regions: Record<string, AtlasRegionRow[]> }> {
     const trips = await this.getUserTrips(userId);
     const tripIds = trips.map((t) => t.id);
     const places = await this.getPlacesForTrips(tripIds);
@@ -795,10 +793,7 @@ export class AtlasService {
       }
     }
 
-    const result: Record<
-      string,
-      { code: string; name: string; placeCount: number; status: VisitStatus; manuallyMarked?: boolean }[]
-    > = {};
+    const result: Record<string, AtlasRegionRow[]> = {};
     for (const [country, regions] of Object.entries(regionMap)) {
       result[country] = [...regions.values()];
     }
@@ -809,6 +804,7 @@ export class AtlasService {
       if (!result[r.country_code]) result[r.country_code] = [];
       const existing = result[r.country_code].find((x) => x.code === r.region_code);
       if (existing) {
+        if (includeOfflineState) existing.placeStatus = existing.status;
         existing.status = 'visited';
       } else {
         result[r.country_code].push({
@@ -1059,7 +1055,7 @@ export class AtlasService {
     // Archived trips still count here, matching the places, countries and flight
     // distance widgets (which never filtered on is_archived) so the dashboard stats
     // stay consistent — archiving a trip no longer zeroes out trips/days.
-    const tripStats = await this.trips.countTripsAndDaysForUser(userId); // AT42
+    const tripStats = await this.trips.countTripsAndDaysForUser(userId, today); // AT42
 
     // Visited countries: the ones the user marked by hand, plus the countries of
     // their places, resolved the way the Atlas map resolves them (#2875). Each
@@ -1108,7 +1104,7 @@ export class AtlasService {
       totalTrips: tripStats.trips || 0,
       totalDays: tripStats.days || 0,
       totalPlaces,
-      totalDistanceKm: await this.flightDistanceKm(userId),
+      totalDistanceKm: await this.flightDistanceKm(userId, today),
     };
   }
 
@@ -1137,8 +1133,8 @@ export class AtlasService {
    * `ReservationEndpointsRepository`'s AT6/AT45/AT46 methods — not
    * re-derived here.
    */
-  private async flightDistanceKm(userId: number): Promise<number> {
-    const rows = await this.reservationEndpoints.listOwnedFlightLegsForUser(userId); // AT46, TRAVELER_OWNS (#1966)
+  private async flightDistanceKm(userId: number, today: string): Promise<number> {
+    const rows = await this.reservationEndpoints.listOwnedFlightLegsForUser(userId, today); // AT46 (#1966)
 
     let total = 0;
     let prev: { id: number; lat: number; lng: number } | null = null;

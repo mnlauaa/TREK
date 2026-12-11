@@ -1,3 +1,4 @@
+import { focusRevealedEditor } from '../../../../components/shared/dialogFocus'
 import { useState } from 'react'
 import { Check, Plus, X } from 'lucide-react'
 import type { PackingUpdateBagRequest } from '@trek/shared'
@@ -105,7 +106,7 @@ export default function MBagsSheet({
             <div className="mt-3 flex gap-2">
               <input
                 type="text"
-                autoFocus
+                ref={focusRevealedEditor}
                 value={newBagName}
                 onChange={e => setNewBagName(e.target.value)}
                 onKeyDown={e => {
@@ -167,12 +168,12 @@ function BagRow({ planner, bag, itemCount, weight, pct, tripMembers, canEdit, on
         {editingName && canEdit ? (
           <input
             type="text"
-            autoFocus
+            ref={focusRevealedEditor}
             value={nameVal}
             onChange={e => setNameVal(e.target.value)}
             onBlur={saveName}
             onKeyDown={e => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') cancelName() }}
-            className="min-w-0 flex-1 border-b border-[color:var(--m-rowbr)] bg-transparent text-[0.8125rem] font-semibold text-m-ink outline-none"
+            className="min-w-0 flex-1 border-b border-[color:var(--m-rowbr)] bg-transparent text-[0.8125rem] font-semibold text-m-ink outline-none trek-field-outline"
           />
         ) : (
           <button type="button" onClick={() => canEdit && setEditingName(true)} className="min-w-0 flex-1 truncate text-start text-[0.8125rem] font-semibold text-m-ink">
@@ -186,14 +187,14 @@ function BagRow({ planner, bag, itemCount, weight, pct, tripMembers, canEdit, on
               <span>/</span>
               <input
                 type="text"
-                autoFocus
+                ref={focusRevealedEditor}
                 inputMode="decimal"
                 value={limitVal}
                 aria-label={t('packing.bagLimit')}
                 onChange={e => setLimitVal(e.target.value)}
                 onBlur={saveLimit}
                 onKeyDown={e => { if (e.key === 'Enter') saveLimit(); if (e.key === 'Escape') cancelLimit() }}
-                className="w-9 border-b border-[color:var(--m-rowbr)] bg-transparent text-end text-m-ink outline-none"
+                className="w-9 border-b border-[color:var(--m-rowbr)] bg-transparent text-end text-m-ink outline-none trek-field-outline"
               />
               <span>kg</span>
             </>

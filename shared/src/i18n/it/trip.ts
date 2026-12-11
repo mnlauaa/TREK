@@ -96,7 +96,7 @@ const trip: TranslationStrings = {
   'transit.durationLabel': 'Durata',
   'transit.transfersLabel': 'Cambi',
   'transit.walkLabel': 'A piedi',
-  'transit.searchHint': 'Cerca collegamenti reali e aggiungili direttamente alla giornata — dati via Transitous.',
+  'transit.searchHint': 'Cerca collegamenti reali e aggiungili direttamente alla giornata.',
   'trip.confirm.deletePlaceNight': 'Verrà eliminato anche il soggiorno prenotato a «{name}».',
   'trip.confirm.deletePlaceBooked':
     'Verranno eliminati anche il soggiorno prenotato a «{name}», la prenotazione «{booking}» e ogni spesa collegata.',
@@ -113,11 +113,8 @@ const trip: TranslationStrings = {
   'trip.settings.addonsHint': 'Attiva o disattiva funzioni solo per questo viaggio. Vale per tutti i partecipanti.',
   'trip.addons.thisTripOnly': 'Solo questo viaggio',
   'trip.form.coverTitle': 'Immagine di copertina',
-  'trip.form.coverHint': 'Appare sulla scheda del viaggio e in alto nel planner.',
   'trip.form.aboutTitle': 'Nome e descrizione',
-  'trip.form.aboutHint': 'Come si chiama il viaggio e di cosa tratta.',
   'trip.form.whenTitle': 'Date e valuta',
-  'trip.form.whenHint': 'Quando si svolge il viaggio, in che valuta si paga e quando ricevi il promemoria.',
   'trip.tabs.journal': 'Diario',
   'trip.journal.title': 'Diario',
   'trip.journal.hint':

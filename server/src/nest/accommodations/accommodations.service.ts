@@ -27,6 +27,7 @@ import { UnitOfWork } from '../database/unit-of-work';
 import { PermissionsService } from '../permissions/permissions.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { TripAccessService } from '../trip-membership/trip-access.service';
+import { looksLikeBookingReference } from './booking-reference';
 import {
   carryViasWith,
   locatedStopIdsWith,
@@ -137,7 +138,7 @@ export interface CreateAccommodationData {
   check_in?: string;
   check_in_end?: string;
   check_out?: string;
-  confirmation?: string;
+  confirmation?: string | null;
   notes?: string;
 }
 
@@ -778,6 +779,7 @@ export class AccommodationsService {
 
   async createAccommodation(tripId: string | number, data: CreateAccommodationData) {
     const { place_id, start_day_id, end_day_id, check_in, check_in_end, check_out, confirmation, notes } = data;
+    const reference = confirmation?.trim() || null;
 
     // The stay, its partner hotel reservation and the day stop it implies are one
     // logical write, and an atomic one, so a failed insert halfway can't leave an orphan.
@@ -791,7 +793,7 @@ export class AccommodationsService {
         check_in: check_in || null,
         check_in_end: check_in_end || null,
         check_out: check_out || null,
-        confirmation: confirmation || null,
+        confirmation: reference,
         notes: notes || null,
       });
 
@@ -810,7 +812,8 @@ export class AccommodationsService {
         day_id: start_day_id,
         title: placeName,
         reservation_time: startDayDate || null,
-        confirmation_number: confirmation || null,
+        confirmation_number: reference,
+        status: looksLikeBookingReference(reference) ? 'confirmed' : 'pending',
         notes: notes || null,
         accommodation_id: legacyBoundIntegerText(newId),
         metadata: Object.keys(meta).length > 0 ? encodeJson(RESERVATION_METADATA, meta) : null,
@@ -832,14 +835,14 @@ export class AccommodationsService {
     return await this.dayAccommodationsRepo.findInTrip(idNum, tripIdNum);
   }
 
-  /**
-   * Writes a stay's times and confirmation number onto one linked booking. A number
-   * also confirms the booking when it was still pending, and that has to come after
-   * the write, so both steps stay together here for each booking.
-   */
-  private async syncLinkedReservation(id: number, metadata: string, confirmation: string | null): Promise<void> {
+  private async syncLinkedReservation(
+    id: number,
+    metadata: string,
+    confirmation: string | null | undefined,
+    shouldConfirm: boolean,
+  ): Promise<void> {
     await this.reservationsRepo.setMetadataAndConfirmation(id, metadata, confirmation);
-    if (confirmation) await this.reservationsRepo.confirmIfPending(id);
+    if (shouldConfirm) await this.reservationsRepo.confirmIfPending(id);
   }
 
   async updateAccommodation(
@@ -852,7 +855,7 @@ export class AccommodationsService {
       check_in?: string;
       check_in_end?: string;
       check_out?: string;
-      confirmation?: string;
+      confirmation?: string | null;
       notes?: string;
     },
   ) {
@@ -862,7 +865,9 @@ export class AccommodationsService {
     const newCheckIn = fields.check_in !== undefined ? fields.check_in : existing.check_in;
     const newCheckInEnd = fields.check_in_end !== undefined ? fields.check_in_end : existing.check_in_end;
     const newCheckOut = fields.check_out !== undefined ? fields.check_out : existing.check_out;
-    const newConfirmation = fields.confirmation !== undefined ? fields.confirmation : existing.confirmation;
+    const confirmation = fields.confirmation === undefined ? undefined : fields.confirmation?.trim() || null;
+    // Saving a stay form can resend its current reference. Mirror it without overriding the chosen status.
+    const shouldConfirm = looksLikeBookingReference(confirmation) && confirmation !== existing.confirmation?.trim();
     const newNotes = fields.notes !== undefined ? fields.notes : existing.notes;
 
     // The stay row, the day stop that mirrors it and the linked bookings' times all
@@ -879,7 +884,7 @@ export class AccommodationsService {
         check_in: newCheckIn,
         check_in_end: newCheckInEnd,
         check_out: newCheckOut,
-        confirmation: newConfirmation,
+        confirmation,
         notes: newNotes,
       });
       const moved = await this.remirrorStay(existing.id, newPlaceId, newStartDayId, newCheckIn, {
@@ -896,7 +901,7 @@ export class AccommodationsService {
         if (newCheckIn) meta.check_in_time = newCheckIn;
         if (newCheckInEnd) meta.check_in_end_time = newCheckInEnd;
         if (newCheckOut) meta.check_out_time = newCheckOut;
-        await this.syncLinkedReservation(res.id, encodeJson(RESERVATION_METADATA, meta), newConfirmation || null);
+        await this.syncLinkedReservation(res.id, encodeJson(RESERVATION_METADATA, meta), confirmation, shouldConfirm);
       }
       return moved;
     });

@@ -25,7 +25,7 @@
 
 import type { Place } from '../types'
 import { offlineDb, upsertSyncMeta } from '../db/offlineDb'
-import { isAuthed } from './authGate'
+import { trackSyncSession } from './authGate'
 import { isStoragePersisted } from './persistentStorage'
 import { isOfflineForbiddenTemplate, isVectorStyle, normalizeTileUrl, resolveTileUrl, withTileApiKey } from '../utils/tileUrl'
 import { OFM_DARK, OFM_POSITRON } from '../constants/mapDefaults'
@@ -33,6 +33,9 @@ import { clearVectorCache, prefetchStyleAssets, prefetchVectorForPlaces } from '
 import { isNativeIos } from '../native/platform'
 import { isIosDevice } from '../utils/iosDevice'
 import { openCacheStorage } from './openCacheStorage'
+import { GL_TILE_CACHE, hasGlRasterCache } from './glTileCache'
+import { useSettingsStore } from '../store/settingsStore'
+import { MAPLIBRE_FROM_TEMPLATE } from '@trek/shared'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -292,8 +295,30 @@ function enumerateTiles(
 }
 
 /** Open the tile cache, or null where Cache Storage isn't available. */
-async function openTileCache(): Promise<Cache | null> {
-  return openCacheStorage(TILE_CACHE)
+async function openTileCache(cacheName: string = TILE_CACHE): Promise<Cache | null> {
+  return openCacheStorage(cacheName)
+}
+
+/**
+ * Whether the user's map fetches this template as a GL map: MapLibre drawing it
+ * through the `trek:template` keyword, from a host whose CORS answers the
+ * service worker keeps (glTileCache.ts). Such tiles are fetched with CORS into
+ * map-tiles-gl, every other template as Leaflet's images into map-tiles, never
+ * both, so a trip's tiles count once against the one budget.
+ */
+function fetchedAsGl(template: string): boolean {
+  const { map_provider: provider, maplibre_style: style } = useSettingsStore.getState().settings
+  return provider === 'maplibre-gl' && style === MAPLIBRE_FROM_TEMPLATE && hasGlRasterCache(template)
+}
+
+/**
+ * The URL a GL map requests for a tile: Leaflet's shard, since both pick it by
+ * (x + y) modulo the shard count, and `{r}` as `@2x` on a dense screen, as the
+ * map's raster style decides it (components/Map/basemapSpec.ts).
+ */
+function buildGlTileUrl(template: string, z: number, x: number, y: number, cartoKey?: string): string {
+  const retina = typeof window !== 'undefined' && window.devicePixelRatio > 1
+  return buildTileUrl(template.replace('{r}', retina ? '@2x' : ''), z, x, y, cartoKey)
 }
 
 /**
@@ -319,16 +344,18 @@ export async function prefetchTiles(
   maxZoom = 16,
   cartoKey?: string,
 ): Promise<number> {
-  if (!navigator.onLine) return 0
+  const isCurrent = trackSyncSession()
+  if (!navigator.onLine || !isCurrent()) return 0
   if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return 0
 
   const coords = enumerateTiles(bbox, minZoom, maxZoom)
   if (coords.length === 0) return 0
 
+  const gl = fetchedAsGl(tileUrlTemplate)
   // Checking Cache Storage from here is far cheaper than letting the request
   // reach the SW's CacheFirst handler, so a resumed or repeated prefetch over a
   // warm cache costs almost nothing.
-  const cache = await openTileCache()
+  const cache = await openTileCache(gl ? GL_TILE_CACHE : TILE_CACHE)
 
   let cursor = 0
   let fetched = 0
@@ -336,18 +363,19 @@ export async function prefetchTiles(
   async function worker(): Promise<void> {
     while (cursor < coords.length) {
       // Going offline or logging out mid-run abandons the rest of the queue.
-      if (!navigator.onLine || !isAuthed()) return
+      if (!navigator.onLine || !isCurrent()) return
 
       const [z, x, y] = coords[cursor++]
-      const url = buildTileUrl(tileUrlTemplate, z, x, y, cartoKey)
+      const url = (gl ? buildGlTileUrl : buildTileUrl)(tileUrlTemplate, z, x, y, cartoKey)
 
       if (cache && (await cache.match(url))) continue
+      if (!isCurrent()) return
 
       // The SW CacheFirst handler stores the response. A rejected request (a CSP
       // refusal, a provider that is down, DNS) leaves nothing in the cache and
       // must not count towards the tally the caller logs as tiles cached: that
       // is what let a fully blocked prefetch still report success (#2180).
-      const reached = await fetch(url, { mode: 'no-cors' }).then(() => true, () => false)
+      const reached = await fetch(url, { mode: gl ? 'cors' : 'no-cors' }).then(() => true, () => false)
       if (reached) fetched++
     }
   }
@@ -382,12 +410,17 @@ export async function trimTileCacheForIos(now = Date.now()): Promise<number> {
     return 0
   }
   try {
-    const cache = await openTileCache()
-    if (!cache) return 0
-    const keys = await cache.keys()
-    const surplus = keys.slice(0, Math.max(0, keys.length - IOS_MAX_TILES))
-    for (const request of surplus) await cache.delete(request)
-    return surplus.length
+    // Both tile caches: a template MapLibre draws fills map-tiles-gl instead.
+    let removed = 0
+    for (const name of [TILE_CACHE, GL_TILE_CACHE]) {
+      const cache = await openTileCache(name)
+      if (!cache) continue
+      const keys = await cache.keys()
+      const surplus = keys.slice(0, Math.max(0, keys.length - IOS_MAX_TILES))
+      for (const request of surplus) await cache.delete(request)
+      removed += surplus.length
+    }
+    return removed
   } catch {
     // Cache Storage refused: the tiles stay as they are and tomorrow tries again.
     return 0
@@ -409,7 +442,10 @@ export function scheduleTileCacheTrim(delayMs = 15_000): void {
  */
 export async function clearTileCache(): Promise<void> {
   try {
-    if (typeof caches !== 'undefined') await caches.delete(TILE_CACHE)
+    if (typeof caches !== 'undefined') {
+      await caches.delete(TILE_CACHE)
+      await caches.delete(GL_TILE_CACHE)
+    }
   } catch {
     /* Cache Storage unavailable (no SW / private mode) — nothing to clear */
   }
@@ -479,6 +515,8 @@ export async function prefetchTilesForTrip(
   force = false,
   cartoKey?: string,
 ): Promise<void> {
+  const isCurrent = trackSyncSession()
+  if (!isCurrent()) return
   // Resolved rather than taken raw, so a keyless CARTO template pre-downloads the
   // basemap the map will actually draw instead of a few thousand watermarks.
   const template = resolveTileUrl(tileUrlTemplate, DEFAULT_TILE_URL, cartoKey)
@@ -489,28 +527,24 @@ export async function prefetchTilesForTrip(
   // routine login from re-walking thousands of tile URLs just to find them all
   // cached.
   const existing = await offlineDb.syncMeta.get(tripId)
+  if (!isCurrent()) return
   if (!force && existing?.tilesBbox && sameBbox(existing.tilesBbox, bbox)) return
 
   // The default basemap is a vector style, and walking a {z}/{x}/{y} template
   // over one would fetch nothing the map ever asks for. A user who configured
   // their own raster template keeps the path below unchanged.
-  const cancelled = () => !navigator.onLine || !isAuthed()
+  const cancelled = () => !navigator.onLine || !isCurrent()
   // Whatever the map is set to, the trip's region of the offline basemap goes
   // along: offline, a Mapbox map or one the device cannot serve switches to it
   // (components/Map/offlineBasemap.ts).
   await prefetchOfflineBasemap(places, template, cancelled)
+  if (!isCurrent()) return
 
   if (isVectorStyle(template)) {
     const { tiles } = OFFLINE_BASEMAPS.includes(template)
       ? { tiles: 0 }
       : await prefetchVectorForPlaces(places, template, cancelled)
-    const meta = await offlineDb.syncMeta.get(tripId)
-    if (meta) {
-      await upsertSyncMeta({
-        ...meta,
-        tilesBbox: [bbox.minLng, bbox.minLat, bbox.maxLng, bbox.maxLat],
-      })
-    }
+    await markTilesCached(tripId, bbox, isCurrent)
     if (tiles > 0) console.info(`[tilePrefetch] trip ${tripId}: cached ${tiles} vector tiles`)
     return
   }
@@ -541,16 +575,20 @@ export async function prefetchTilesForTrip(
     ? 0
     : await prefetchTiles(bbox, template, 0, maxZoom, cartoKey)
 
-  // Update syncMeta with bbox and tile count
+  await markTilesCached(tripId, bbox, isCurrent)
+
+  if (fetched > 0) {
+    console.info(`[tilePrefetch] trip ${tripId}: cached ${fetched} tiles`)
+  }
+}
+
+async function markTilesCached(tripId: number, bbox: TileBbox, isCurrent: () => boolean): Promise<void> {
+  if (!isCurrent()) return
   const meta = await offlineDb.syncMeta.get(tripId)
-  if (meta) {
+  if (meta && isCurrent()) {
     await upsertSyncMeta({
       ...meta,
       tilesBbox: [bbox.minLng, bbox.minLat, bbox.maxLng, bbox.maxLat],
     })
-  }
-
-  if (fetched > 0) {
-    console.info(`[tilePrefetch] trip ${tripId}: cached ${fetched} tiles`)
   }
 }

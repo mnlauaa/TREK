@@ -4,6 +4,10 @@ The repository includes the [TREK Upstream Upgrade skill](../../.agents/skills/t
 
 `origin` is the downstream fork and `upstream` is `https://github.com/liketrek/TREK.git`. Upgrade from official stable release tags, never from upstream `dev`. Record tag and commit signatures separately from release provenance. An unsigned release requires a recorded user acceptance and a pinned full commit SHA.
 
+## v5.3.0 integration
+
+The [5.3.0 plan and verification record](../upgrades/v5.3.0.md) covers the upgrade from 5.2.2, including automatic itinerary stays from PR #63. The production server build must retain the numbered step annotations in compiled migrations. The historical SQLite rehearsal caught their removal by the new compiler. The local candidate passed that rehearsal after the build fix.
+
 ## v5.2.0 integration
 
 The feature branch `codex/upgrade-trek-v5.2.0` integrates the official release with the fork's `dev` history. The assessment records the original design decisions. The integration record tracks what was implemented and tested. [Assessment](../upgrades/v5.2.0-assessment.md) · [Integration record](../upgrades/v5.2.0.md)
