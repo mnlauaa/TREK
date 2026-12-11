@@ -1,8 +1,9 @@
 import { visitStay, visitTimes } from '@trek/shared'
 import { useRoadtripSettings } from '../../hooks/useRoadtripSettings'
-import { assembleRoadtrip, bookendStaysOf, carrierLegsFor, carrierSeam, foldRouteRun, hotelBookendsOn, isCarrierMode, isStationaryJoin, mergeRouteSegments, oneNightPerStay, seatCarrierStops, seatNightBookends, standsAsDay, terminalAssignmentId, viasOnLeg, type CarrierSeam, type RoadtripStop, type RoadtripRoutes, type PlanDay, type QuietDay, type RoutedLeg } from '@trek/shared/roadtrip'
+import { assembleRoadtrip, bookendStaysOf, carrierLegsFor, carrierSeam, createIncomingDayJoin, foldRouteRun, hotelBookendsOn, isCarrierMode, isStationaryJoin, mergeRouteSegments, oneNightPerStay, seatCarrierStops, seatNightBookends, standsAsDay, terminalAssignmentId, viasOnLeg, type CarrierSeam, type RoadtripStop, type RoadtripRoutes, type PlanDay, type QuietDay, type RoutedLeg } from '@trek/shared/roadtrip'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { avoidedClasses, calculateRouteWithLegs, routeEngineFor, RoutingRefusedError } from '../Map/RouteCalculator'
+import { routerAsks } from '../Map/routerAsks'
 import { resolveLegMode } from '../Planner/legMode'
 import { splitIntoRuns, parseAvoid, type DriveLimits } from './roadtripModel'
 import { spillChains } from './nightSpill'
@@ -25,8 +26,6 @@ export type { RoadtripStop, RoadtripDay, RoadtripRoutes, QuietDay, AccessSpur, R
  * the first handful answer and the rest come back 429.
  */
 const REQUEST_SPACING_MS = 1100
-/** Anything answered faster than this came out of RouteCalculator cache, not the network. */
-const CACHE_HIT_MS = 60
 /** How often a leg that failed (usually a rate limit) is tried again, and how long after. */
 const RETRY_DELAYS_MS = [1500, 4000]
 
@@ -348,13 +347,20 @@ export function useRoadtripRoutes(
         // list: an assignment whose place has no coordinates never becomes a stop, and
         // counting before the filter would name a row the rail does not draw. A hotel
         // visited twice on its check-in day is the night at one visit only.
-        const stops = oneNightPerStay(located.map((x, i) => ({ ...x.stop, ownerIndex: i })))
+        // A stop left out of the route under Days (walked to, say) is not driven to,
+        // the way the day's own route on the map passes it by (dayRoutePlan). It is
+        // dropped only after the count: the vias are anchored by this index
+        // (roadtripStopList), and leaving a stop out must not move them.
+        const driven = located
+          .map((x, i) => ({ ...x, stop: { ...x.stop, ownerIndex: i } }))
+          .filter(x => !x.assignment.route_excluded)
+        const stops = oneNightPerStay(driven.map(x => x.stop))
         return {
           dayId: d.id,
           dayNumber: d.day_number ?? 0,
           date: d.date ?? null,
           title: d.title ?? null,
-          stops: seatCarrierStops(d.id, stops, located.map((x, i) => x.assignment.order_index ?? i), rideSeams),
+          stops: seatCarrierStops(d.id, stops, driven.map(x => x.assignment.order_index ?? x.stop.ownerIndex), rideSeams),
         }
       })
   }, [days, assignments, accommodations, rideSeams])
@@ -596,14 +602,15 @@ export function useRoadtripRoutes(
     void (async () => {
       for (let i = 0; i < tasks.length; i++) {
         if (controller.signal.aborted) return
-        const startedAt = performance.now()
+        const asksBefore = routerAsks()
         await tasks[i]()
         if (controller.signal.aborted) return
         publish()
-        // Only pace what actually went out. RouteCalculator answers a repeat from its
-        // cache in well under a millisecond, and switching back into road trip mode is
-        // all repeats — waiting a second between those made a warm view feel broken.
-        const wasNetwork = performance.now() - startedAt > CACHE_HIT_MS
+        // Only pace what actually went out. Switching back into road trip mode is all
+        // repeats, and reopening the trip reads them back from the device, which can take
+        // longer than a request would on a busy page: a second between those made a warm
+        // view feel broken and a reload look like nothing was kept (#3228).
+        const wasNetwork = routerAsks() !== asksBefore
         if (wasNetwork && i < tasks.length - 1) await sleep(REQUEST_SPACING_MS, controller.signal)
       }
       if (controller.signal.aborted) return
@@ -693,14 +700,11 @@ export function useRoadtripRoutes(
         want(from, to, chain.dayId)
       }
     }
-    // And, when the traveller asks for one continuous drive, the road from each card's
-    // last stop to the next card's first — the one gap a day-at-a-time routing leaves.
-    if (connectDays) {
-      for (let d = 0; d < routingChains.length - 1; d++) {
-        const from = routingChains[d].stops[routingChains[d].stops.length - 1]
-        const to = routingChains[d + 1].stops[0]
-        if (from && to) want(from, to, routingChains[d + 1].dayId)
-      }
+    const incomingDayJoin = createIncomingDayJoin(connectDays)
+    for (const chain of routingChains) {
+      const to = chain.stops[0]
+      const from = incomingDayJoin(chain.stops)
+      if (from && to) want(from, to, chain.dayId)
     }
     return { seams: out, seamMisses: misses }
   }, [chains, plan, quietDays, window, legsByDay, seamLegs, rideLegs, viasByDay, connectDays, legModeOf, avoidKey, distanceUnit])
@@ -770,7 +774,7 @@ export function useRoadtripRoutes(
           // shape: it is asked for on its own, so the points the traveller dropped on it
           // never reached the router and dragging one did visibly nothing.
           const shaping = viasOnLeg(seam.from, seam.to, viasByDay[seam.from.ownerDayId] ?? [])
-          const startedAt = performance.now()
+          const asksBefore = routerAsks()
           const r = await calculateRouteWithLegs(
             [
               { lat: seam.from.lat, lng: seam.from.lng },
@@ -782,7 +786,7 @@ export function useRoadtripRoutes(
           // A seam this device routed before came back from its cache and went nowhere, so
           // its slot goes back before the store below re-runs this effect. Holding it made a
           // trip of connected days wait a second per join on every open (#2794).
-          if (performance.now() - startedAt <= CACHE_HIT_MS) release()
+          if (routerAsks() === asksBefore) release()
           if (controller.signal.aborted) return
           // One leg per waypoint PAIR, so a shaped seam comes back in pieces and the rail
           // wants the whole drive: merged here, exactly as a day run folds its via legs

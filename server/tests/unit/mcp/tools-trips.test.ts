@@ -298,6 +298,26 @@ describe('Tool: update_trip', () => {
     });
   });
 
+  it('updates dashboard tags by name while preserving unrelated tags', async () => {
+    const { user } = await makeUser(orm);
+    const trip = await makeTrip(orm, user.id, { title: 'Weekend' });
+    await withHarness(user.id, async (h) => {
+      await h.client.callTool({ name: 'update_trip', arguments: { tripId: trip.id, tags: ['Work', 'Family'] } });
+      const result = await h.client.callTool({
+        name: 'update_trip',
+        arguments: { tripId: trip.id, remove_tags: ['work'], add_tags: [' FAMILY ', 'City break'] },
+      });
+      expect(parseToolResult(result)).toMatchObject({ trip: { title: 'Weekend', tags: ['Family', 'City break'] } });
+      expect(broadcastMock).toHaveBeenCalledWith(
+        trip.id,
+        'trip:updated',
+        expect.objectContaining({
+          trip: expect.objectContaining({ tags: ['Family', 'City break'] }),
+        }),
+      );
+    });
+  });
+
   it('broadcasts trip:updated event', async () => {
     const { user } = await makeUser(orm);
     const trip = await makeTrip(orm, user.id);
@@ -735,6 +755,35 @@ describe('Tool: list_trips', () => {
       const result = await h.client.callTool({ name: 'list_trips', arguments: { include_archived: true } });
       const data = parseToolResult(result) as any;
       expect(data.trips).toHaveLength(2);
+    });
+  });
+
+  it('names the trips without their details for a token without a trips scope', async () => {
+    const { user } = await makeUser(orm, { username: 'tripowner' });
+    const trip = await makeTrip(orm, user.id, {
+      title: 'Lisbon',
+      description: 'Anniversary surprise',
+      start_date: '2026-07-01',
+      end_date: '2026-07-09',
+    });
+
+    const h = await createMcpHarness({ realtime, userId: user.id, withResources: false, scopes: ['weather:read'] });
+    try {
+      const data = parseToolResult(await h.client.callTool({ name: 'list_trips', arguments: {} })) as {
+        trips: Array<Record<string, unknown>>;
+      };
+      expect(data.trips).toEqual([{ id: trip.id, title: 'Lisbon', is_archived: 0 }]);
+      expect(JSON.stringify(data)).not.toContain('Anniversary');
+      expect(JSON.stringify(data)).not.toContain('2026-07-01');
+      expect(JSON.stringify(data)).not.toContain('tripowner');
+    } finally {
+      await h.cleanup();
+    }
+    await withHarness(user.id, async (full) => {
+      const data = parseToolResult(await full.client.callTool({ name: 'list_trips', arguments: {} })) as {
+        trips: Array<Record<string, unknown>>;
+      };
+      expect(data.trips[0]).toMatchObject({ description: 'Anniversary surprise', start_date: '2026-07-01' });
     });
   });
 });

@@ -85,11 +85,11 @@ function DayRowTourPills({ tour, stageKey }: { tour: TourListItem; stageKey?: st
 }
 
 // Description line, one line like every stop's.
-function SublineDescription({ text, isTourPlace }: { text: string; isTourPlace: boolean }) {
+function SublineDescription({ text, isTourPlace, fade }: { text: string; isTourPlace: boolean; fade: boolean }) {
   return (
     <div
       data-testid={isTourPlace ? 'trip-plan-tour-description' : undefined}
-      className="collab-note-md min-w-0 flex-1 text-content-faint"
+      className={`collab-note-md min-w-0 flex-1 text-content-faint ${fade ? 'trek-fade-end' : ''}`}
       style={{
         ...fs(10.5),
         overflow: 'hidden',
@@ -118,36 +118,38 @@ export function DayPlanPlaceSubline({
 }: DayPlanPlaceSublineProps) {
   const { locale } = useTranslation();
   const dayRowTour = tourTimes?.tour;
+  const wrapTourFacts = !!dayRowTour || hasPlannedTimes(tourTimes);
   const description = place.description || place.address || cat?.name;
-  if (!(timing || dayRowTour || place.place_time || hasPlannedTimes(tourTimes) || description)) return null;
+  const start = place.place_time;
+  const time =
+    timing ??
+    (start && (
+      <TimePill quiet>
+        {dayRowTour ? (
+          <TourDayTimeText entry={{ start, end: place.end_time, stageKey: tourStageKey }} tour={dayRowTour} />
+        ) : (
+          <>
+            {formatTime(start, locale, timeFormat)}
+            {place.end_time ? ` – ${formatTime(place.end_time, locale, timeFormat)}` : ''}
+          </>
+        )}
+      </TimePill>
+    ));
+  if (!(time || wrapTourFacts || description)) return null;
   return (
-    // The description stays on one line and gives way first. The pills wrap rather
-    // than run out of the row: a tour carries a time, its duration and its distance,
-    // and in the narrow day column the last of them used to be cut off unseen.
-    <div className="trek-fade-end mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 overflow-hidden">
-      {timing}
-      {!timing && place.place_time && (
-        <TimePill quiet>
-          {dayRowTour ? (
-            <TourDayTimeText
-              entry={{ start: place.place_time, end: place.end_time, stageKey: tourStageKey }}
-              tour={dayRowTour}
-            />
-          ) : (
-            <>
-              {formatTime(place.place_time, locale, timeFormat)}
-              {place.end_time ? ` – ${formatTime(place.end_time, locale, timeFormat)}` : ''}
-            </>
-          )}
-        </TimePill>
-      )}
+    // At a regular stop, the time stays readable and only the description gives way.
+    // A tour can wrap its time, duration and distance in the narrow day column.
+    <div
+      className={`mt-0.5 flex min-w-0 items-center gap-x-1.5 overflow-hidden ${wrapTourFacts ? 'trek-fade-end flex-wrap gap-y-1' : 'flex-nowrap'}`}
+    >
+      {time}
       {dayRowTour ? (
         <DayRowTourPills tour={dayRowTour} stageKey={tourStageKey} />
       ) : (
         tourTimes && <PlannedTourPills tourTimes={tourTimes} />
       )}
       {dayRowTour && <WalkProgressPill tour={dayRowTour} assignmentId={assignmentId} />}
-      {description && <SublineDescription text={description} isTourPlace={isTourPlace} />}
+      {description && <SublineDescription text={description} isTourPlace={isTourPlace} fade={!wrapTourFacts} />}
     </div>
   );
 }

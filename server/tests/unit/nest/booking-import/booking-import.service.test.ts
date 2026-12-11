@@ -193,6 +193,30 @@ describe('BookingImportService.preview', () => {
     expect(res.files![0].aiUsed).toBe(false);
   });
 
+  it('fallback-on-empty: runs the LLM when no kitinerary item can be mapped (#3327)', async () => {
+    const { svc, llmParse } = make({
+      kit: true,
+      ai: true,
+      extract: async () => [{ '@type': 'FlightReservation', reservationNumber: 'QX7K2M' }],
+      parse: async () => ({ kiItems: [HOTEL_KI], warnings: [] }),
+    });
+    const res = await svc.preview([file()], 'fallback-on-empty', 1);
+    expect(llmParse.parse).toHaveBeenCalledOnce();
+    expect(res.items).toHaveLength(1);
+    expect(res.warnings).toEqual([]);
+    expect(res.files?.[0]?.aiUsed).toBe(true);
+  });
+
+  it('fallback-on-empty: still names an unmappable kitinerary item when no AI is set up', async () => {
+    const { svc } = make({
+      kit: true,
+      ai: false,
+      extract: async () => [{ '@type': 'FlightReservation', reservationNumber: 'QX7K2M' }],
+    });
+    const res = await svc.preview([file()], 'fallback-on-empty', 1);
+    expect(res.warnings).toEqual(['Incomplete FlightReservation in a.pdf[0] (no reservationFor), skipped']);
+  });
+
   it('fallback-on-empty: a photo goes straight to the LLM, kitinerary is not asked', async () => {
     const { svc, extractor, llmParse } = make({
       kit: true,
@@ -500,6 +524,35 @@ describe('BookingImportService.confirm writes the booking with its cost', () => 
       'announceStayMirror',
       'announceCost',
     ]);
+  });
+
+  it('BOOKING-IMPORT-TX-006: an unassigned hotel still freezes its cost for the importing user', async () => {
+    const { svc, reservations, budget } = makeConfirm();
+
+    await svc.confirm(
+      '5',
+      9,
+      [{
+        ...priced,
+        type: 'hotel',
+        title: 'Hotel X',
+        _accommodation: { check_in: '2026-07-04', check_out: '2026-07-06' },
+      }],
+      'sock',
+      { unassignedHotel: true },
+    );
+
+    expect(budget.prepareRate).toHaveBeenCalledWith('5', expect.objectContaining({ currency: 'CHF' }), 9);
+    expect(reservations.createWithCostInTx).toHaveBeenCalledWith(
+      '5',
+      expect.objectContaining({
+        type: 'hotel',
+        reservation_time: '2026-07-04',
+        reservation_end_time: '2026-07-06',
+        create_accommodation: undefined,
+      }),
+      expect.objectContaining({ preparedRate: { kind: 'freeze', rate: { exchange_rate: 0.5 } } }),
+    );
   });
 
   it('BOOKING-IMPORT-2895: a rail ticket with changes is one booking with one cost for its fare', async () => {

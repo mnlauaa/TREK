@@ -1,3 +1,4 @@
+import { focusRevealedEditor } from '../shared/dialogFocus'
 import { useTranslation } from '../../i18n'
 import { Plus, Trash2, Pencil, Package, X, Check, ChevronRight, FolderPlus, Loader2 } from 'lucide-react'
 import { fs } from '../shared/DialogShell'
@@ -8,11 +9,11 @@ import { SettingRows, SettingsCard, SettingsHint, StatusPill, SETTINGS_BUTTON_PR
 import { type TemplateItem, usePackingTemplateAdmin } from './usePackingTemplateAdmin'
 
 /** The planner's composer (#2541): a framed field on the card with its confirm and cancel beside it. */
-const COMPOSER_ROW = 'flex items-center gap-2 rounded-[10px] border border-edge bg-surface-card py-1 ps-3 pe-1'
+const COMPOSER_ROW = 'flex items-center gap-2 rounded-[10px] border border-edge bg-surface-card py-1 ps-3 pe-1 trek-field-focus'
 const COMPOSER_INPUT = 'min-w-0 flex-1 border-0 bg-transparent py-1 font-medium text-content outline-none placeholder:text-content-faint'
 const COMPOSER_CANCEL = 'grid h-7 w-7 flex-none place-items-center rounded-[8px] text-content-faint hover:bg-surface-secondary hover:text-content'
 /** A name being renamed in place, sized to the row it sits in. */
-const ROW_INPUT = 'block min-w-0 rounded-[8px] border border-edge bg-surface-input px-2 py-1 text-content outline-none focus:ring-2 focus:ring-[color:var(--text-primary)]'
+const ROW_INPUT = 'block min-w-0 rounded-[8px] border border-edge bg-surface-input px-2 py-1 text-content outline-none trek-field-focus'
 /** The quieter icon action of a category head or an item row, named by its tooltip. */
 const SMALL_ICON_BUTTON = 'grid h-7 w-7 flex-none place-items-center rounded-[8px] text-content-faint transition-colors hover:bg-surface-card hover:text-content'
 /** An item's actions show while the pointer or the focus is on its row. */
@@ -57,7 +58,7 @@ export default function PackingTemplateManager() {
       {showCreate && (
         <div className={COMPOSER_ROW} style={{ boxShadow: COMPOSER.boxShadow }}>
           <Package size={15} className="flex-none text-content-faint" />
-          <input autoFocus value={createName} onChange={e => setCreateName(e.target.value)}
+          <input ref={focusRevealedEditor} value={createName} onChange={e => setCreateName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') void handleCreateTemplate(); if (e.key === 'Escape') setShowCreate(false) }}
             placeholder={t('admin.packingTemplates.namePlaceholder')} className={COMPOSER_INPUT} style={fs(13, 'body')} />
           <Tooltip label={t('common.save')}>
@@ -101,7 +102,7 @@ export default function PackingTemplateManager() {
                     <Package size={15} strokeWidth={1.9} />
                   </span>
                   {editingTemplate === tmpl.id ? (
-                    <input autoFocus value={editTemplateName} onChange={e => setEditTemplateName(e.target.value)}
+                    <input ref={focusRevealedEditor} value={editTemplateName} onChange={e => setEditTemplateName(e.target.value)}
                       onBlur={() => handleRenameTemplate(tmpl.id)}
                       onKeyDown={e => { if (e.key === 'Enter') void handleRenameTemplate(tmpl.id); if (e.key === 'Escape') setEditingTemplate(null) }}
                       aria-label={t('common.rename')}
@@ -132,7 +133,7 @@ export default function PackingTemplateManager() {
                           {/* Category header */}
                           <div data-row="category" className="flex items-center gap-1.5 border-b border-edge-faint bg-surface-tertiary py-1.5 ps-3 pe-1.5">
                             {editingCatId === cat.id ? (
-                              <input autoFocus value={editCatName} onChange={e => setEditCatName(e.target.value)}
+                              <input ref={focusRevealedEditor} value={editCatName} onChange={e => setEditCatName(e.target.value)}
                                 onBlur={() => handleRenameCategory(cat.id)}
                                 onKeyDown={e => { if (e.key === 'Enter') void handleRenameCategory(cat.id); if (e.key === 'Escape') setEditingCatId(null) }}
                                 aria-label={t('common.rename')}
@@ -162,7 +163,7 @@ export default function PackingTemplateManager() {
                                 <div key={item.id} data-row="item" className="group flex min-h-[40px] items-center gap-2 py-1.5 ps-3 pe-1.5">
                                   {editingItemId === item.id ? (
                                     <>
-                                      <input autoFocus value={editItemName} onChange={e => setEditItemName(e.target.value)}
+                                      <input ref={focusRevealedEditor} value={editItemName} onChange={e => setEditItemName(e.target.value)}
                                         onKeyDown={e => { if (e.key === 'Enter') void handleRenameItem(item.id); if (e.key === 'Escape') setEditingItemId(null) }}
                                         aria-label={t('common.rename')}
                                         className={`${ROW_INPUT} flex-1`} style={fs(12.5, 'body')} />
@@ -219,7 +220,7 @@ export default function PackingTemplateManager() {
                     {/* Add category */}
                     {addingCategory ? (
                       <div className={COMPOSER_ROW} style={{ boxShadow: COMPOSER.boxShadow }}>
-                        <input autoFocus value={newCatName} onChange={e => setNewCatName(e.target.value)}
+                        <input ref={focusRevealedEditor} value={newCatName} onChange={e => setNewCatName(e.target.value)}
                           onKeyDown={e => { if (e.key === 'Enter') void handleAddCategory(); if (e.key === 'Escape') { setAddingCategory(false); setNewCatName('') } }}
                           placeholder={t('admin.packingTemplates.categoryName')}
                           className={COMPOSER_INPUT} style={fs(13, 'body')} />

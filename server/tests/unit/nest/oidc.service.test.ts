@@ -17,9 +17,9 @@ import { UserSessions } from '../../../src/db/entities/UserSessions.entity';
 import { Users } from '../../../src/db/entities/Users.entity';
 import { MaintenanceRepository } from '../../../src/db/repositories/MaintenanceRepository';
 import { EphemeralTokenService } from '../../../src/nest/auth-core/ephemeral-token.service';
+import { WebauthnConfigService } from '../../../src/nest/auth-core/webauthn-config.service';
 import { AuthService } from '../../../src/nest/auth/auth.service';
 import { UserCleanupService } from '../../../src/nest/auth/user-cleanup.service';
-import { WebauthnConfigService } from '../../../src/nest/auth/webauthn-config.service';
 import { BudgetService } from '../../../src/nest/budget/budget.service';
 import { AllowedFileTypesService } from '../../../src/nest/files/allowed-file-types.service';
 import { MailerService } from '../../../src/nest/notifications/mailer/mailer.service';
@@ -598,13 +598,13 @@ describe('findOrCreateUser', () => {
     expect((result as { user: any }).user.id).toBe(user.id);
   });
 
-  it('OIDC-SVC-022: creates new user when registration is open', async () => {
+  it('OIDC-SVC-022: creates a new user with the original mailbox when registration is open', async () => {
     const result = await svc.findOrCreateUser(
-      { sub: 'sub-new-1', email: 'newuser@example.com', name: 'New User' },
+      { sub: 'sub-new-1', email: 'NewUser@example.com', name: 'New User' },
       MOCK_CONFIG,
     );
-    expect('user' in result).toBe(true);
-    expect(await userByEmail('newuser@example.com')).not.toBeNull();
+    expect(result).toMatchObject({ user: { email: 'NewUser@example.com' } });
+    expect(await userByEmail('NewUser@example.com')).not.toBeNull();
   });
 
   it('OIDC-SVC-023: first user gets admin role', async () => {
@@ -672,12 +672,12 @@ describe('findOrCreateUser', () => {
   });
 
   it('OIDC-SVC-025: links oidc_sub when existing user has none (verified email)', async () => {
-    const { user } = createUser(testDb, { email: 'charlie@example.com' });
+    const { user } = createUser(testDb, { email: 'Charlé@example.com' });
     // Ensure no oidc_sub set
     await setUserColumns(user.id, { oidc_sub: null, oidc_issuer: null });
 
     await svc.findOrCreateUser(
-      { sub: 'sub-charlie-linked', email: 'charlie@example.com', name: 'Charlie', email_verified: true },
+      { sub: 'sub-charlie-linked', email: 'Charlé@EXAMPLE.COM', name: 'Charlie', email_verified: true },
       MOCK_CONFIG,
     );
 
@@ -1174,6 +1174,49 @@ describe('findOrCreateUser linking by email', () => {
     await svc.findOrCreateUser({ sub: 'sub-fresh', email: 'fresh@corp.test', name: 'Fresh' }, MOCK_CONFIG);
 
     expect((await userByEmail('fresh@corp.test'))?.email_self_asserted).toBe(0);
+  });
+
+  it('OIDC-SVC-109: a mailbox that differs only in the case of its local part is another mailbox, on first sign-in and on a provider switch', async () => {
+    const { user: created } = createUser(testDb, { email: 'john.doe@corp.test' });
+    await setUserColumns(created.id, { oidc_sub: null, oidc_issuer: null, email_self_asserted: 0 });
+    const { user: moved } = createUser(testDb, { email: 'mary.major@corp.test' });
+    await setUserColumns(moved.id, { oidc_sub: 'sub-old', oidc_issuer: 'https://old-idp.example.com' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const first = await svc.findOrCreateUser(
+        { sub: 'sub-john', email: 'John.Doe@corp.test', email_verified: true },
+        MOCK_CONFIG,
+      );
+      const switched = await svc.findOrCreateUser(
+        { sub: 'sub-mary', email: 'Mary.Major@CORP.test', email_verified: true },
+        { ...MOCK_CONFIG, issuer: 'https://new-idp.example.com' },
+      );
+
+      expect(first).toEqual({ error: 'email_link_blocked' });
+      expect(switched).toEqual({ error: 'email_link_blocked' });
+      expect((await readUser(await orm(), created.id)).oidc_sub).toBeNull();
+      const row = await readUser(await orm(), moved.id);
+      expect({ oidc_sub: row.oidc_sub, oidc_issuer: row.oidc_issuer }).toEqual({
+        oidc_sub: 'sub-old',
+        oidc_issuer: 'https://old-idp.example.com',
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('OIDC-SVC-110: a mailbox that differs only in the case of its domain still links', async () => {
+    const { user } = createUser(testDb, { email: 'jane.roe@corp.test' });
+    await setUserColumns(user.id, { oidc_sub: null, oidc_issuer: null, email_self_asserted: 0 });
+
+    const result = await svc.findOrCreateUser(
+      { sub: 'sub-jane', email: 'jane.roe@CORP.Test', email_verified: true },
+      MOCK_CONFIG,
+    );
+
+    expect((result as { user: { id: number } }).user.id).toBe(user.id);
+    expect((await readUser(await orm(), user.id)).oidc_sub).toBe('sub-jane');
   });
 });
 

@@ -8,11 +8,13 @@
  * - FILE-009 (ephemeral token download) is covered via the /api/auth/resource-token endpoint
  */
 import { buildApp } from '../../src/bootstrap';
+import { AppSettings } from '../../src/db/entities/AppSettings.entity';
 import { StorageService } from '../../src/nest/storage/storage.service';
-import { authCookie, generateToken } from '../helpers/auth';
+import { authCookie, generateToken, withSameOrigin } from '../helpers/auth';
 import type { FactoryOrm } from '../helpers/factories/context';
 import { makePlace } from '../helpers/factories/places';
 import { makeReservation } from '../helpers/factories/reservations';
+import { deleteRows } from '../helpers/factories/rows';
 import { setAppSetting } from '../helpers/factories/settings';
 import { makeTrip } from '../helpers/factories/trips';
 import { makeUser } from '../helpers/factories/users';
@@ -66,6 +68,7 @@ async function uploadFile(tripId: number, userId: number, fixturePath = FIXTURE_
   const res = await request(app)
     .post(`/api/trips/${tripId}/files`)
     .set('Cookie', authCookie(userId))
+    .use(withSameOrigin)
     .attach('file', fixturePath);
   return res;
 }
@@ -97,6 +100,7 @@ describe('Upload file', () => {
       const res = await request(app)
         .post(`/api/trips/${trip.id}/files`)
         .set('Cookie', authCookie(user.id))
+        .use(withSameOrigin)
         .attach('file', svgPath);
       expect(res.status).toBe(400);
       // The error is an i18n key the client resolves via t() (issue #1363).
@@ -142,6 +146,7 @@ describe('Upload file', () => {
     const res = await request(app)
       .post(`/api/trips/${trip.id}/files`)
       .set('Cookie', authCookie(user.id))
+      .use(withSameOrigin)
       .attach('file', Buffer.alloc(BIG), { filename: 'big.pdf', contentType: 'application/pdf' });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('File is too large');
@@ -156,9 +161,44 @@ describe('Upload file', () => {
     const res = await request(app)
       .post(`/api/trips/${trip.id}/files`)
       .set('Cookie', authCookie(user.id))
+      .use(withSameOrigin)
       .attach('file', Buffer.from('utf8 name test'), { filename: 'résumé.pdf', contentType: 'application/pdf' });
     expect(res.status).toBe(201);
     expect(res.body.file.original_name).toBe('résumé.pdf');
+  });
+
+  // The booking import reads .eml mails and attaches the mail to the booking it
+  // saves through this upload; with the default list that save answered 400 (#3349).
+  it('FILE-P07 — the default list accepts the .eml a booking import attaches, a custom list stays as saved', async () => {
+    const { user } = await makeUser(orm);
+    const trip = await makeTrip(orm, user.id);
+    const mail = Buffer.from('From: bookings@example.com\r\nSubject: Booking\r\n\r\n<b>confirmed</b>');
+
+    await deleteRows(orm, AppSettings, { key: 'allowed_file_types' });
+    const res = await request(app)
+      .post(`/api/trips/${trip.id}/files`)
+      .set('Cookie', authCookie(user.id))
+      .use(withSameOrigin)
+      .attach('file', mail, { filename: 'booking.eml', contentType: 'message/rfc822' });
+    expect(res.status).toBe(201);
+    expect(res.body.file.filename).toMatch(/\.eml$/);
+
+    // Downloaded, never shown inline: a browser must not render the mail's HTML.
+    const dl = await request(app)
+      .get(`/api/trips/${trip.id}/files/${res.body.file.id}/download`)
+      .set('Cookie', authCookie(user.id));
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-type']).toBe('message/rfc822');
+    expect(dl.headers['content-disposition']).toBe('attachment; filename="booking.eml"');
+
+    await setAppSetting(orm, 'allowed_file_types', 'pdf');
+    const refused = await request(app)
+      .post(`/api/trips/${trip.id}/files`)
+      .set('Cookie', authCookie(user.id))
+      .use(withSameOrigin)
+      .attach('file', mail, { filename: 'booking.eml', contentType: 'message/rfc822' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('files.uploadErrorType');
   });
 
   it('FILE-021 — non-member cannot upload file', async () => {
@@ -169,6 +209,7 @@ describe('Upload file', () => {
     const res = await request(app)
       .post(`/api/trips/${trip.id}/files`)
       .set('Cookie', authCookie(other.id))
+      .use(withSameOrigin)
       .attach('file', FIXTURE_PDF);
     expect(res.status).toBe(404);
   });
@@ -421,6 +462,7 @@ describe('Cross-trip link isolation', () => {
     const res = await request(app)
       .post(`/api/trips/${attackerTrip.id}/files`)
       .set('Cookie', authCookie(attacker.id))
+      .use(withSameOrigin)
       .field('reservation_id', String(victimReservation.id))
       .attach('file', FIXTURE_PDF);
     expect(res.status).toBe(400);
@@ -477,6 +519,7 @@ describe('Cross-trip link isolation', () => {
     const upload = await request(app)
       .post(`/api/trips/${trip.id}/files`)
       .set('Cookie', authCookie(user.id))
+      .use(withSameOrigin)
       .field('reservation_id', String(resv.id))
       .attach('file', FIXTURE_PDF);
     expect(upload.status).toBe(201);
@@ -569,6 +612,7 @@ describe('File download', () => {
       const upload = await request(app)
         .post(`/api/trips/${trip.id}/files`)
         .set('Cookie', authCookie(user.id))
+        .use(withSameOrigin)
         .attach('file', Buffer.from('PK-wallet-bytes'), `pass.${ext}`);
       expect(upload.status).toBe(201);
 

@@ -3,13 +3,17 @@ import { AppSettings } from '../../db/entities/AppSettings.entity';
 import { Users } from '../../db/entities/Users.entity';
 import type { AppSettingsRepository } from '../../db/repositories/AppSettings.repository';
 import type { UsersRepository } from '../../db/repositories/Users.repository';
+import { dbNow } from '../../db/types/db-timestamp.type';
 import { User } from '../../types';
 import { logError } from '../audit/audit-log.logger';
 import { EphemeralTokenService } from '../auth-core/ephemeral-token.service';
+import { SESSION_TOUCH_INTERVAL_MS } from '../auth-core/jwt-verify';
+import { SecondFactorService } from '../auth-core/second-factor.service';
 import { readAppSetting } from '../common/app-settings.registry';
 import { toRowId } from '../common/row-id';
 import { TripAccessService } from '../trip-membership/trip-access.service';
 import { JOURNEY_ACCESS, type JourneyAccess } from './journey-access.types';
+import { SESSION_ACTIVITY, type SessionActivity } from './session-activity.types';
 import {
   announceBookPeers,
   bookPeers,
@@ -19,7 +23,10 @@ import {
   RoomRegistry,
   roomsSlot,
   sessionClosed,
+  sessionOf,
+  setSocketVisible,
   socketIdOf,
+  socketVisible,
   userOf,
   type RoomAccess,
   type TrekWebSocket,
@@ -80,6 +87,12 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     @Inject(JOURNEY_ACCESS) private readonly journeys: JourneyAccess,
     @InjectRepository(Users) private readonly users: UsersRepository,
     @InjectRepository(AppSettings) private readonly appSettings: AppSettingsRepository,
+    // Whether a passkey counts as the second factor, the same answer the REST
+    // policy guard gets.
+    private readonly secondFactor: SecondFactorService,
+    // A tab in front keeps its session's last activity current (presence below),
+    // written through the sessions domain that owns the table.
+    @Inject(SESSION_ACTIVITY) private readonly sessionActivity: SessionActivity,
     // Room membership, behind its port. The container's provider, which
     // RealtimeGatewayModule also installs for the broadcast functions in
     // ws-state.ts; a hand-built gateway takes the installed one.
@@ -95,6 +108,9 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     book: async (journeyId, userId) => !!(await this.journeys.canAccessJourney(journeyId, userId)),
   };
 
+  /** When each socket last wrote its session's activity, so a tab in front writes once per interval, not per beat. */
+  private readonly touchedAt = new WeakMap<TrekWebSocket, number>();
+
   afterInit(server: WebSocketServer): void {
     this.heartbeat = setInterval(() => {
       server.clients.forEach((ws) => {
@@ -102,6 +118,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
         if (tws.isAlive === false) return tws.terminate();
         tws.isAlive = false;
         tws.ping();
+        void this.touchSession(tws);
       });
     }, HEARTBEAT_INTERVAL);
     this.heartbeat.unref?.();
@@ -162,7 +179,10 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       // Don't leak password_version beyond the handshake.
       const { password_version: _pv, ...user } = row;
       const requireMfa = (await readAppSetting(this.appSettings, 'require_mfa')) === 'true';
-      const mfaOk = user.mfa_enabled === 1 || user.mfa_enabled === true;
+      const mfaOk =
+        user.mfa_enabled === 1 ||
+        user.mfa_enabled === true ||
+        (requireMfa && (await this.secondFactor.passkeyCountsAsSecondFactor(user.id)));
       if (requireMfa && !mfaOk) {
         socket.close(4403, 'MFA required');
         return;
@@ -193,6 +213,41 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     // Tell the books this socket was in, or its pointer stays on everyone
     // else's page forever.
     for (const journeyId of this.rooms.leaveAllBooks(socket)) this.announcePeers(journeyId);
+  }
+
+  /**
+   * The client says whether its tab is in front. Only such a tab counts as
+   * online in the admin's user list, and while one is, its session's last
+   * activity moves on with it, as a request would move it: someone reading a
+   * trip without clicking is still using TREK.
+   */
+  @SubscribeMessage('presence')
+  async handlePresence(
+    @MessageBody() message: { visible?: unknown },
+    @ConnectedSocket() socket: TrekWebSocket,
+  ): Promise<undefined> {
+    if (!userOf(socket)) return undefined;
+    setSocketVisible(socket, message?.visible !== false);
+    await this.touchSession(socket);
+    return undefined;
+  }
+
+  /**
+   * Writes the socket's session as active now, for a tab in front, at most
+   * once per SESSION_TOUCH_INTERVAL_MS (the same pace the request check keeps).
+   */
+  private async touchSession(socket: TrekWebSocket): Promise<void> {
+    const now = Date.now();
+    const session = sessionOf(socket);
+    if (!session || !socketVisible(socket) || socket.readyState !== 1) return;
+    if (now - (this.touchedAt.get(socket) ?? 0) < SESSION_TOUCH_INTERVAL_MS) return;
+    this.touchedAt.set(socket, now);
+    try {
+      await this.sessionActivity.touchLastSeen(session, dbNow(new Date(now)));
+    } catch (err) {
+      // Bookkeeping for the user list only: a busy database must not cost the socket.
+      logError(`ws presence touch failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   @SubscribeMessage('join')

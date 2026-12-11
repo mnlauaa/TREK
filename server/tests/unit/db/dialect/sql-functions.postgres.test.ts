@@ -1,7 +1,9 @@
 import {
   castIntegerKysely,
   concatKysely,
+  containsIgnoringCaseKysely,
   currentTimestampKysely,
+  inIdSetKysely,
   integerTextEqualsKysely,
   nowPlusSecondsKysely,
   startsWithIsoDateKysely,
@@ -276,6 +278,28 @@ describe('kysely-functions (postgres)', () => {
     expect(now.parameters).toEqual([]);
   });
 
+  it('SQLFPG-026: containsIgnoringCaseKysely is strpos over both sides lowered, the needle cast to text', () => {
+    const compiled = db
+      .selectFrom('users')
+      .select((eb) => containsIgnoringCaseKysely(pg, eb, 'username', '50%').as('v'))
+      .compile();
+    expect(compiled.sql).toBe('select strpos(lower("username"), lower(cast($1 as text))) > 0 as "v" from "users"');
+    expect(compiled.parameters).toEqual(['50%']);
+
+    // The same statement spelled for SQLite, rendered by this compiler: only the function differs.
+    const onSqlite = db
+      .selectFrom('users')
+      .select((eb) => containsIgnoringCaseKysely(new SqlitePlatform(), eb, 'username', 'x').as('v'))
+      .compile();
+    expect(onSqlite.sql).toBe('select instr(lower("username"), lower(cast($1 as text))) > 0 as "v" from "users"');
+
+    class FakePlatform extends Platform {}
+    const eb = expressionBuilder<ProbeDB, 'users'>();
+    expect(() => containsIgnoringCaseKysely(new FakePlatform(), eb, 'username', 'x')).toThrow(
+      /no implementation for platform FakePlatform/,
+    );
+  });
+
   it('SQLFPG-025: an unknown platform still fails closed in the Kysely twins', () => {
     class FakePlatform extends Platform {}
     const foreign = new FakePlatform();
@@ -293,5 +317,21 @@ describe('kysely-functions (postgres)', () => {
     );
     expect(() => nowPlusSecondsKysely(foreign, eb, 1)).toThrow(/no implementation for platform FakePlatform/);
     expect(() => currentTimestampKysely(foreign)).toThrow(/no implementation for platform FakePlatform/);
+  });
+
+  it('SQLFPG-027: inIdSetKysely binds the whole id set as one JSON parameter', () => {
+    const compiled = db
+      .selectFrom('users')
+      .select('id')
+      .where((eb) => inIdSetKysely(pg, eb.ref('id'), [3, 7, 9007199254740991]))
+      .compile();
+    expect(compiled.sql).toBe(
+      'select "id" from "users" where "id" in (select cast(value as bigint) from json_array_elements_text(cast($1 as json)))',
+    );
+    expect(compiled.parameters).toEqual(['[3,7,9007199254740991]']);
+    class FakePlatform extends Platform {}
+    expect(() => inIdSetKysely(new FakePlatform(), expressionBuilder<ProbeDB, 'users'>().ref('id'), [1])).toThrow(
+      /no implementation for platform FakePlatform/,
+    );
   });
 });

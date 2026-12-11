@@ -19,6 +19,12 @@ import { z } from 'zod';
 const open = z.record(z.string(), z.unknown());
 
 /**
+ * The largest body a reservation create or edit may send, in bytes. A transit
+ * booking carries every leg's route line in its metadata.
+ */
+export const RESERVATION_WRITE_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
  * A reservation's `type` as the API returns it: one of the catalog's types
  * (`RESERVATION_TYPES`), or whatever free text an older row or an import
  * stored, which is passed through as it is.
@@ -27,6 +33,9 @@ export const reservationTypeSchema = z.enum(RESERVATION_TYPE_KEYS).or(z.string()
 
 /** A reservation's `status` as the API returns it: a known status, or a stored value outside them. */
 export const reservationStatusSchema = z.enum(RESERVATION_STATUSES).or(z.string());
+
+/** A new reservation starts pending or already confirmed. */
+export const initialReservationStatusSchema = z.enum(['pending', 'confirmed']);
 
 // Inside reservationSchema the two fields stay z.string(), described by the
 // catalog. Zod 4 types a union field as optional for a consumer compiled
@@ -315,7 +324,7 @@ export const accommodationCreateBodySchema = accommodationCreateRequestSchema.pa
 });
 export type AccommodationCreateBody = z.infer<typeof accommodationCreateBodySchema>;
 
-export const accommodationUpdateRequestSchema = open;
+export const accommodationUpdateRequestSchema = open.and(accommodationCreateRequestSchema.pick({ confirmation: true }));
 export type AccommodationUpdateRequest = z.infer<typeof accommodationUpdateRequestSchema>;
 
 // ---------------------------------------------------------------------------

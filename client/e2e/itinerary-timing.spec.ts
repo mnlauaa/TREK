@@ -1,5 +1,15 @@
-import { devices, expect, test } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import { dismissSystemNotices } from './helpers';
+
+async function editVisit(page: Page, mobile: boolean, name: string) {
+  if (mobile) {
+    await page.getByRole('button', { name: `More: ${name}`, exact: true }).click();
+    await page.getByRole('dialog', { name, exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
+    return;
+  }
+  await page.getByText(name, { exact: true }).first().click({ button: 'right' });
+  await page.getByRole('menu').getByText('Edit', { exact: true }).click();
+}
 
 for (const mobile of [false, true]) {
   test.describe(mobile ? 'Mobile itinerary timing' : 'Desktop itinerary timing', () => {
@@ -56,19 +66,7 @@ for (const mobile of [false, true]) {
       await expect(range(1)).toHaveText('10:15–11:45');
       await expect(range(2)).toHaveText('12:00–13:00');
 
-      const editCafe = async () => {
-        if (mobile) {
-          const edit = page.getByRole('button', { name: 'Edit', exact: true });
-          await page
-            .getByRole('button', { name: /^Café/ })
-            .filter({ has: edit })
-            .getByRole('button', { name: 'Edit', exact: true })
-            .click();
-        } else {
-          await page.getByText('Café', { exact: true }).first().click({ button: 'right' });
-          await page.getByRole('menu').getByText('Edit', { exact: true }).click();
-        }
-      };
+      const editCafe = () => editVisit(page, mobile, 'Café');
       const auto = page.getByRole('button', { name: 'Auto', exact: true });
       const save = async (minutes: number | null) => {
         const written = page.waitForResponse(
@@ -169,18 +167,7 @@ for (const mobile of [false, true]) {
       await expect(second.getByText('08:50–09:20')).toBeVisible();
       await editDayStart('09:00', true);
 
-      const edit = async () => {
-        if (mobile) {
-          await page
-            .getByRole('button', { name: /^First stop/ })
-            .filter({ has: page.getByRole('button', { name: 'Edit', exact: true }) })
-            .getByRole('button', { name: 'Edit', exact: true })
-            .click();
-        } else {
-          await page.getByText('First stop', { exact: true }).first().click({ button: 'right' });
-          await page.getByRole('menu').getByText('Edit', { exact: true }).click();
-        }
-      };
+      const edit = () => editVisit(page, mobile, 'First stop');
       await expect(second.getByText('09:50–10:20')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Set fixed times', exact: true })).toHaveCount(0);
       await edit();

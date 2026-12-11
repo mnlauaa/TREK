@@ -166,7 +166,7 @@ export function TravelTimingControl({
           </button>
           {leg.manual !== undefined && (
             <button type="button" className={button} disabled={busy} onClick={() => setDraft('')}>
-              {t('common.reset')}
+              {t('common.clear')}
             </button>
           )}
         </>

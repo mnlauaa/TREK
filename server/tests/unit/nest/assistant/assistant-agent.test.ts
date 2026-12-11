@@ -20,6 +20,7 @@ import {
   type StepRecord,
 } from '../../../../src/nest/assistant/assistant-agent';
 import { buildTripCard } from '../../../../src/nest/assistant/assistant-context';
+import { appliedPlanPreview, withPlanEdits } from '../../../../src/nest/assistant/assistant-decisions.helpers';
 import { FOLLOW_UPS_ANSWER, followUpsOf } from '../../../../src/nest/assistant/assistant-follow-ups';
 import {
   MAX_CARDS_PER_STEP,
@@ -33,6 +34,7 @@ import { UiStreamWriter } from '../../../../src/nest/assistant/ui-stream.writer'
 import type { SseStream } from '../../../../src/nest/common/sse-stream';
 import {
   ASSISTANT_FOLLOW_UPS_TOOL,
+  assistantPlanEditsSchema,
   type AssistantChangePreview,
   type TrekCard,
   type UiStreamChunk,
@@ -65,6 +67,7 @@ const KINDS: Record<string, AssistantToolKind> = {
   get_weather: 'read',
   get_place_details: 'read',
   create_place: 'write',
+  create_packing_item: 'write',
   open_trip_chat: 'read',
 };
 
@@ -216,7 +219,10 @@ describe('runAgentLoop', () => {
       providerState: { adapter: 'openai-responses', items: [{ type: 'function_call' }] },
     });
     expect(second[2]).toMatchObject({ role: 'tool', toolCallId: 'toolu_1', name: 'list_places' });
-    expect(JSON.parse((second[2] as { output: string }).output)).toEqual({ places: [{ id: 5, name: 'Kinkaku-ji' }] });
+    expect(JSON.parse((second[2] as { output: string }).output)).toEqual({
+      count: 1,
+      places: [{ id: 5, name: 'Kinkaku-ji' }],
+    });
     expect(t.memory.saved.map((s) => s.rowId)).toEqual([100, 101]);
     expect(t.memory.saved[0].step.parts).toEqual([
       {
@@ -224,7 +230,7 @@ describe('runAgentLoop', () => {
         toolCallId: 'toolu_1',
         toolName: 'list_places',
         args: {},
-        result: { places: [{ id: 5, name: 'Kinkaku-ji' }] },
+        result: { count: 1, places: [{ id: 5, name: 'Kinkaku-ji' }] },
       },
     ]);
     expect(types(t.chunks).slice(0, 4)).toEqual([
@@ -282,6 +288,40 @@ describe('runAgentLoop', () => {
       'finish',
     ]);
     expect(t.chunks.at(-1)).toEqual({ type: 'finish', finishReason: 'tool-calls' });
+  });
+
+  it('holds one proposal when the model repeats the same packing item change in a step', async () => {
+    const t = setup([
+      [
+        {
+          type: 'tool-call',
+          call: { id: 'first', name: 'create_packing_item', args: { name: 'Adapter', quantity: 2 } },
+        },
+        {
+          type: 'tool-call',
+          call: { id: 'repeat', name: 'create_packing_item', args: { quantity: 2, name: 'Adapter' } },
+        },
+        {
+          type: 'tool-call',
+          call: { id: 'other', name: 'create_packing_item', args: { name: 'Adapter', quantity: 3 } },
+        },
+      ],
+    ]);
+
+    const outcome = await runAgentLoop(t.deps, t.input, t.writer, new AbortController().signal);
+
+    expect(outcome.end).toBe('awaiting');
+    expect(t.memory.held[0].held.map((call) => call.providerCallId)).toEqual(['first', 'other']);
+    expect(t.chunks.filter((chunk) => chunk.type === 'tool-approval-request')).toHaveLength(2);
+    expect(t.memory.held[0].step.parts).toContainEqual({
+      type: 'tool-call',
+      toolCallId: 'repeat',
+      toolName: 'create_packing_item',
+      args: { quantity: 2, name: 'Adapter' },
+      result: 'This exact change is already waiting for approval.',
+      isError: true,
+    });
+    expect(t.tools.call).not.toHaveBeenCalled();
   });
 
   it('ASTAGT-004: more changes than a step may hold go back to the model as an error', async () => {
@@ -832,6 +872,7 @@ describe('runAgentLoop', () => {
     it('ASTAGT-036: follow-ups beside a read are answered with it, so the provider sees every call answered, and the loop goes on', async () => {
       const t = setup([
         [
+          { type: 'text-delta', delta: 'Checking your places.' },
           { type: 'tool-call', call: { id: 'toolu_1', name: 'list_places', args: { tripId: 1 } } },
           ask('toolu_2', ['Too early']),
           { type: 'finish', reason: 'tool-calls' },
@@ -847,6 +888,30 @@ describe('runAgentLoop', () => {
       expect(answered.map((m) => m.toolCallId).sort()).toEqual(['toolu_1', 'toolu_2']);
       expect(answered.find((m) => m.toolCallId === 'toolu_2')?.output).toContain('Shown to the user');
       expect(t.chunks.some((chunk) => chunk.type === 'data-trek-follow-ups')).toBe(false);
+    });
+
+    it('ASTAGT-051: wordless follow-ups beside a read are told no answer was seen, and their chips come under the answer that follows', async () => {
+      const t = setup([
+        [
+          { type: 'tool-call', call: { id: 'toolu_11', name: 'list_places', args: { tripId: 1 } } },
+          ask('toolu_12', ['Opening hours of the rest']),
+          { type: 'finish', reason: 'tool-calls' },
+        ],
+        [
+          { type: 'text-delta', delta: 'All twelve places are open on your days.' },
+          { type: 'finish', reason: 'stop' },
+        ],
+      ]);
+      const outcome = await runAgentLoop(t.deps, t.input, t.writer, new AbortController().signal);
+      expect(outcome.end).toBe('stop');
+      // Tools stay open: the read's answer may need more calls.
+      expect(t.requests.map((request) => request.toolChoice)).toEqual([undefined, undefined]);
+      const answered = t.requests[1].messages.find((m) => m.role === 'tool' && m.toolCallId === 'toolu_12');
+      expect(answered).toMatchObject({ output: expect.stringContaining('Not shown yet') });
+      expect(t.memory.saved[1].step.parts).toEqual([
+        { type: 'text', text: 'All twelve places are open on your days.' },
+        { type: 'data-trek-follow-ups', data: { questions: ['Opening hours of the rest'] } },
+      ]);
     });
 
     it('ASTAGT-037: follow-ups without any words still get the push to answer, and empty questions show nothing', async () => {
@@ -897,6 +962,8 @@ describe('runAgentLoop', () => {
         toolCallId: 'toolu_5',
         output: expect.stringContaining('Not shown yet'),
       });
+      // A model that still plans to offer its follow-ups would hide the answer again before the call.
+      expect(second.at(-1)).toMatchObject({ output: expect.stringContaining('No tool can be called in this reply') });
       expect(t.memory.saved[0].status).toBe('complete');
       expect(t.memory.saved[1].step.parts).toEqual([
         { type: 'text', text: 'You leave Lisbon on day 4.' },
@@ -942,6 +1009,7 @@ describe('runAgentLoop', () => {
       expect(outcome.end).toBe('stop');
       expect(t.requests.map((request) => request.toolChoice)).toEqual([undefined, 'none', 'none']);
       expect(t.requests[2].messages.at(-1)).toMatchObject({ role: 'user', text: expect.stringContaining('as text') });
+      expect(t.requests[2].messages.at(-1)).toMatchObject({ text: expect.stringContaining('No tool can be called') });
       expect(t.chunks).toContainEqual({ type: 'data-trek-follow-ups', data: { questions: ['Stops on the drive'] } });
     });
 
@@ -999,12 +1067,14 @@ describe('runAgentLoop', () => {
   });
 
   it('ASTAGT-039: a provider web search is a step of its own, the cited pages a part after the text, neither sent back as a call', async () => {
+    const exa = 'https://exa.ai/library/places?example=test';
     const t = setup(
       [
         [
           { type: 'web-search', query: 'Rostock harbour restaurants' },
           { type: 'text-delta', delta: 'Eat at the Alter Strom.' },
           { type: 'source', source: { url: 'https://a.example', title: 'A guide' } },
+          { type: 'source', source: { url: exa, title: '{"places":[{"id":"truncated' } },
           { type: 'finish', reason: 'stop' },
         ],
       ],
@@ -1022,7 +1092,15 @@ describe('runAgentLoop', () => {
         result: 'searched',
       },
       { type: 'text', text: 'Eat at the Alter Strom.' },
-      { type: 'data-trek-sources', data: { sources: [{ url: 'https://a.example', title: 'A guide' }] } },
+      {
+        type: 'data-trek-sources',
+        data: {
+          sources: [
+            { url: 'https://a.example', title: 'A guide' },
+            { url: exa, title: '' },
+          ],
+        },
+      },
     ]);
     expect(types(t.chunks)).toEqual(
       expect.arrayContaining(['tool-input-available', 'tool-output-available', 'data-trek-sources']),
@@ -1036,6 +1114,54 @@ describe('runAgentLoop', () => {
     const unable = setup([[{ type: 'finish', reason: 'stop' }]], { webSearch: true }, false);
     await runAgentLoop(unable.deps, unable.input, unable.writer, new AbortController().signal);
     expect(unable.requests[0]?.webSearch).toBe(false);
+  });
+
+  it('applies edited place details without changing the held visit target and reflects them in the receipt', () => {
+    const stored = { dayId: 7, name: 'Old name', address: 'Old address', lat: 35, lng: 139 };
+    const edits = assistantPlanEditsSchema.parse({
+      place: { name: 'New name', address: null, lat: 36, lng: 140 },
+      categoryId: 13,
+      notes: 'Use the side entrance',
+      startTime: '10:00',
+    });
+    expect(assistantPlanEditsSchema.safeParse({ place: { dayId: 42, price: 99 } }).success).toBe(false);
+    expect(withPlanEdits('create_and_assign_place', stored, edits)).toEqual({
+      dayId: 7,
+      name: 'New name',
+      lat: 36,
+      lng: 140,
+      category_id: 13,
+      assignment_notes: 'Use the side entrance',
+      place_time: '10:00',
+    });
+    expect(withPlanEdits('assign_place_to_day', { dayId: 7, placeId: 8 }, edits)).toEqual({
+      dayId: 7,
+      placeId: 8,
+      notes: 'Use the side entrance',
+      place_time: '10:00',
+    });
+    const preview: AssistantChangePreview = {
+      toolCallId: 'w1',
+      verbKey: 'addPlaceToDay',
+      subject: 'Old name',
+      rows: [],
+      dayId: 7,
+      placeIds: [],
+      undoable: true,
+      effect: {
+        kind: 'add',
+        dayId: 7,
+        fromDayId: null,
+        assignmentId: null,
+        placeId: null,
+        place: { name: 'Old name', lat: 35, lng: 139, categoryId: null },
+      },
+    };
+    expect(appliedPlanPreview(preview, edits, { place: { category: { name: 'Garden' } } })).toMatchObject({
+      subject: 'New name',
+      effect: { place: { name: 'New name', lat: 36, lng: 140, categoryId: 13 } },
+      rows: expect.arrayContaining([expect.objectContaining({ labelKey: 'category', after: 'Garden' })]),
+    });
   });
 
   it('ASTAGT-041: a step that searched the web and called a read answers only the read, never the search', async () => {

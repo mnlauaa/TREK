@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from '../../i18n'
 import type { HolidaysMap, VacayEntry } from '../../types'
-import { schoolHolidayBand, schoolHolidayWash } from './holidayVisual'
+import { COMPANY_HALF_TINT, COMPANY_HOLIDAY_TINT, schoolHolidayBand, schoolHolidayWash } from './holidayVisual'
 
 const WEEKDAY_KEYS = ['vacay.mon', 'vacay.tue', 'vacay.wed', 'vacay.thu', 'vacay.fri', 'vacay.sat', 'vacay.sun'] as const
 
@@ -78,9 +78,9 @@ export default function VacayMonthCard({
 
       <div className="grid grid-cols-7" style={{ gap: 3, marginBottom: 6 }}>
         {weekdays.map((wd, i) => {
-          // Map column index back to JS day (0=Sun..6=Sat) to fade the weekend columns.
+          // Map column index back to JS day (0=Sun..6=Sat).
           const jsDay = (i + weekStart) % 7
-          const isWeekendCol = weekendDays.includes(jsDay)
+          const isBlockedWeekend = blockWeekends && weekendDays.includes(jsDay)
           return (
             <span key={`${wd}-${i}`} style={{
               textAlign: 'center',
@@ -88,7 +88,7 @@ export default function VacayMonthCard({
               fontSize: 9.5,
               fontWeight: 700,
               letterSpacing: '0.02em',
-              color: isWeekendCol ? 'color-mix(in srgb, var(--vg-ink3) 55%, transparent)' : 'var(--vg-ink3)',
+              color: isBlockedWeekend ? 'color-mix(in srgb, var(--vg-ink3) 55%, transparent)' : 'var(--vg-ink3)',
             }}>
               {wd}
             </span>
@@ -132,9 +132,9 @@ export default function VacayMonthCard({
           if (dayEntries.length === 1) background = segFill(dayEntries[0])
           // 2 people render via the diagonal overlay below, so each half can be a solid
           // vacation fill or a hatched comp fill independently (#1074).
-          else if (dayEntries.length === 0 && isCompany) background = 'rgba(245,158,11,0.22)'
+          else if (dayEntries.length === 0 && isCompany) background = COMPANY_HOLIDAY_TINT
           // Half the day is the company's: the fill covers half the cell (#2439).
-          else if (dayEntries.length === 0 && isHalfCompany) background = 'linear-gradient(135deg, rgba(245,158,11,0.3) 50%, transparent 50%)'
+          else if (dayEntries.length === 0 && isHalfCompany) background = COMPANY_HALF_TINT
           else if (dayEntries.length === 0 && publicHoliday) background = `color-mix(in srgb, ${publicHoliday.color} 22%, transparent)`
           // A plain school-break day gets a soft wash of its calendar colour so a run of
           // days reads as one gentle stretch; the rounded band below names the calendar.
@@ -153,7 +153,7 @@ export default function VacayMonthCard({
           let numColor = 'var(--vg-ink2)'
           if (hasEntries) numColor = '#fff'
           else if (publicHoliday) numColor = publicHoliday.color
-          else if (weekend) numColor = 'var(--vg-ink3)'
+          else if (weekend && blockWeekends) numColor = 'var(--vg-ink3)'
           // An all-comp cell is hatched, so the card surface shows through between
           // the stripes and would swallow the white digit. A shadow carries the
           // contrast instead, which keeps every logged day's number white (#1074).
@@ -214,13 +214,13 @@ export default function VacayMonthCard({
               )}
 
               {tripDates?.has(dateStr) && (
-                <span className="absolute top-1 end-1 w-[5px] h-[5px] rounded-full z-[2] bg-[#3b82f6]" style={{ boxShadow: '0 0 0 1.5px var(--vg-surf)' }} />
+                <span className="absolute top-1 end-1 w-[5px] h-[5px] rounded-full z-[2] bg-info" style={{ boxShadow: '0 0 0 1.5px var(--vg-surf)' }} />
               )}
 
-              {/* Half day (#552): a small orange corner dot, mirroring the blue trip dot.
+              {/* Half day (#552): a small amber corner dot, mirroring the blue trip dot.
                   The hover tooltip spells out who is on a half day. */}
               {anyHalf && (
-                <span className="absolute bottom-1 end-1 w-[5px] h-[5px] rounded-full z-[3] bg-[#f97316]" style={{ boxShadow: '0 0 0 1.5px var(--vg-surf)' }} aria-hidden />
+                <span className="absolute bottom-1 end-1 w-[5px] h-[5px] rounded-full z-[3] bg-warning" style={{ boxShadow: '0 0 0 1.5px var(--vg-surf)' }} aria-hidden />
               )}
 
               {schoolHolidayMarkers.length > 0 && (

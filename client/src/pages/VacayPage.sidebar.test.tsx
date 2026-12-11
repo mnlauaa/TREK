@@ -1,7 +1,6 @@
 // FE-PAGE-VCY-001 to FE-PAGE-VCY-007
 // Sidebar wiring VacayPage.test.tsx leaves open: year stepping inside the list,
 // the shared/school legend rows and the drawer / modal dismissals.
-import React from 'react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '../../tests/helpers/render'
 import { resetAllStores, seedStore } from '../../tests/helpers/store'
@@ -125,6 +124,39 @@ describe('VacayPage sidebar', () => {
     render(<VacayPage />)
 
     expect(screen.queryByText('Legend')).not.toBeInTheDocument()
+  })
+
+  it('FE-PAGE-VCY-005b: half days, comp days, half company holidays and trips get their own legend entries (#3354)', async () => {
+    seedStore(useVacayStore, baseState({
+      plan: buildPlan({ company_holidays_enabled: true }),
+      entries: [
+        { date: '2025-03-03', user_id: 1, fraction: 0.5, kind: 'vacation' },
+        { date: '2025-03-04', user_id: 1, fraction: 1, kind: 'comp' },
+      ],
+      companyHolidays: [{ date: '2025-12-24', fraction: 0.5 }],
+      tripDates: new Set(['2025-05-01']),
+    }))
+    render(<VacayPage />)
+
+    await waitFor(() => expect(screen.getAllByText('Half day')[0]).toBeInTheDocument())
+    expect(screen.getAllByText('Comp / Flex')[0]).toBeInTheDocument()
+    expect(screen.getAllByText('Half company holiday')[0]).toBeInTheDocument()
+    expect(screen.getAllByText('Trip')[0]).toBeInTheDocument()
+  })
+
+  it('FE-PAGE-VCY-005c: a year without half days, comp days or trips leaves those entries out', () => {
+    seedStore(useVacayStore, baseState({
+      plan: buildPlan({ company_holidays_enabled: true }),
+      entries: [{ date: '2025-03-03', user_id: 1, fraction: 1, kind: 'vacation' }],
+      companyHolidays: [{ date: '2025-12-24', fraction: 1 }],
+      tripDates: new Set(),
+    }))
+    render(<VacayPage />)
+
+    expect(screen.getAllByText('Company Holiday')[0]).toBeInTheDocument()
+    for (const label of ['Half day', 'Comp / Flex', 'Half company holiday', 'Trip']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
   })
 
   it('FE-PAGE-VCY-006: the mobile drawer opens from the filter button and closes on the backdrop', async () => {

@@ -18,12 +18,13 @@ import { applyPlatformUploads, applyPlatformStatic } from './nest/platform/platf
 import { TrekWsAdapter } from './nest/realtime/trek-ws.adapter';
 import { SettingsService } from './nest/settings/settings.service';
 import { StorageService } from './nest/storage/storage.service';
+import { TripAccessService } from './nest/trip-membership/trip-access.service';
 import { MikroORM } from '@mikro-orm/core';
 import type { INestApplication } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
-import { MAX_COLLECTION_FILE_BYTES, TOUR_WRITE_MAX_BYTES } from '@trek/shared';
+import { MAX_COLLECTION_FILE_BYTES, RESERVATION_WRITE_MAX_BYTES, TOUR_WRITE_MAX_BYTES } from '@trek/shared';
 
 import express from 'express';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
@@ -147,8 +148,9 @@ export async function buildApp(): Promise<INestApplication> {
   // Same pre-init consumption bridge as httpConfig above: the StorageService
   // instance is resolvable before init, and the handlers only *register* here —
   // per-request resolution runs after app.init() completed the registry load.
-  // PublicMediaService hands anonymous viewers the location-free copies.
-  applyPlatformUploads(instance, app.get(StorageService), orm, app.get(PublicMediaService));
+  // PublicMediaService hands anonymous viewers the location-free copies, and
+  // TripAccessService decides which trips' photos a session may read.
+  applyPlatformUploads(instance, app.get(StorageService), orm, app.get(PublicMediaService), app.get(TripAccessService));
   // The SDK discovery router (+ its addon gate). Container-built so its deps
   // are injected (same pre-init consumption bridge as httpConfig above), but
   // applied here as a PATHLESS app.use: the SDK router matches absolute
@@ -207,11 +209,22 @@ export async function buildApp(): Promise<INestApplication> {
    * kilobytes, so those two routes are measured against TOUR_WRITE_MAX_BYTES.
    * The planner's unsaved draft carries the same points and fixed legs (its
    * contract caps it at TOUR_DRAFT_MAX_CHARS), so its write takes that ceiling
-   * too. Everything else keeps the tighter limit.
+   * too.
+   *
+   * Creating drafts from gallery photos sends the chosen groups together, with
+   * every photo ID plus titles and place names. Give this one route space for
+   * large galleries while keeping the tighter limit on ordinary writes.
+   *
+   * A transit booking keeps every leg's route line in its metadata. An overnight
+   * train journey with a few changes is past a hundred kilobytes, so creating
+   * and editing a reservation are measured against RESERVATION_WRITE_MAX_BYTES.
+   * Its other routes (positions, travelers) keep the ordinary limit.
    */
   const bookBody = express.json({ limit: '8mb', verify: rawBodyKeeper });
   const listFileBody = express.json({ limit: MAX_COLLECTION_FILE_BYTES * 2, verify: rawBodyKeeper });
   const tourBody = express.json({ limit: TOUR_WRITE_MAX_BYTES, verify: rawBodyKeeper });
+  const photoDraftBody = express.json({ limit: '4mb', verify: rawBodyKeeper });
+  const reservationBody = express.json({ limit: RESERVATION_WRITE_MAX_BYTES, verify: rawBodyKeeper });
   const json = express.json({ limit: '100kb', verify: rawBodyKeeper });
   const urlencoded = express.urlencoded({ limit: '100kb', extended: true, verify: rawBodyKeeper });
   const isMcp = (req: Request) => req.path === '/mcp' || req.path === '/mcp/';
@@ -222,11 +235,18 @@ export async function buildApp(): Promise<INestApplication> {
     (req.method === 'POST' && /^\/api\/trips\/\d+\/tours$/.test(req.path)) ||
     (req.method === 'PUT' && /^\/api\/trips\/\d+\/tours\/\d+$/.test(req.path)) ||
     (req.method === 'PUT' && /^\/api\/trips\/\d+\/tour-draft$/.test(req.path));
+  const isReservationWrite = (req: Request) =>
+    (req.method === 'POST' && /^\/api\/trips\/\d+\/reservations$/.test(req.path)) ||
+    (req.method === 'PUT' && /^\/api\/trips\/\d+\/reservations\/\d+$/.test(req.path));
 
   instance.use(function jsonParser(req: Request, res: Response, next: NextFunction) {
     if (isBookWrite(req)) return bookBody(req, res, next);
     if (isListFile(req)) return listFileBody(req, res, next);
     if (isTourWrite(req)) return tourBody(req, res, next);
+    if (isReservationWrite(req)) return reservationBody(req, res, next);
+    if (req.method === 'POST' && /^\/api\/journeys\/\d+\/entries\/from-photos\/?$/i.test(req.path)) {
+      return photoDraftBody(req, res, next);
+    }
     return isMcp(req) ? next() : json(req, res, next);
   });
   instance.use(function urlencodedParser(req: Request, res: Response, next: NextFunction) {

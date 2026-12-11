@@ -109,7 +109,7 @@ export function PlacesHeader(S: SidebarState) {
 
 function SearchField({ t, search, setSearch, updateSearch }: SidebarState) {
   return (
-    <label className={`${CONTROL} flex min-w-0 flex-1 items-center gap-2 bg-surface-card ps-2.5 pe-1.5 text-content-faint focus-within:ring-2 focus-within:ring-[color:var(--text-primary)]`}>
+    <label className={`${CONTROL} flex min-w-0 flex-1 items-center gap-2 bg-surface-card ps-2.5 pe-1.5 text-content-faint focus-within:ring-2 focus-within:ring-accent`}>
       <Search size={13} strokeWidth={2} className="flex-none" />
       <input
         type="text"
@@ -149,7 +149,7 @@ function CategoryChoice({ on, onClick, tile, label }: { on: boolean; onClick: ()
 function ShowDropdown(S: SidebarState) {
   const { t, filter, pickFilter, filterCounts } = S
   const [open, setOpen] = useState(false)
-  const tabs = placesFilterTabs(t, S.hasTracks)
+  const tabs = placesFilterTabs(t, S.hasTracks, S.hasVisited)
   const current = tabs.find(tab => tab.id === filter) ?? tabs[0]
   return (
     <FilterDropdown

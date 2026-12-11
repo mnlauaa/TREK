@@ -296,7 +296,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.google': 'Google',
   'admin.transitProvider.transitousHint': 'Komunitné GTFS zdroje. Zdarma a bez kľúča, s najlepším pokrytím v Európe.',
   'admin.transitProvider.googleHint':
-    'Používa kľúč Google uvedený vyššie, pre regióny, pre ktoré Transitous nemá dáta. Účtuje sa za každé vyhľadávanie; kým nie je nastavený kľúč, používa sa Transitous.',
+    'Odpovedá na vyhľadávanie verejnej dopravy pomocou kľúča Google uvedeného vyššie, účtuje sa za každé vyhľadávanie. Kde Google nenájde trasu, odpovie namiesto neho Transitous, rovnako ako kým nie je nastavený kľúč.',
   'admin.transitProvider.noKeyWarning':
     'Je vybraný Google, ale nie je nastavený žiadny kľúč Google; vyhľadávanie dopravy stále používa Transitous. Pridajte kľúč v sekcii API kľúče vyššie.',
   'admin.transitProvider.personalKeyWarning':
@@ -901,9 +901,9 @@ const admin: TranslationStrings = {
   'admin.addons.catalog.journey.name': 'Cestovný denník',
   'admin.addons.catalog.journey.description':
     'Sledovanie cesty a cestovný denník s odbaveniami, fotkami a dennými príbehmi',
-  'admin.addons.catalog.collections.name': 'Zbierky',
+  'admin.addons.catalog.collections.name': 'Moje miesta',
   'admin.addons.catalog.collections.description':
-    'Zbierajte miesta z ľubovoľnej cesty do pomenovaných zoznamov a znovu ich používajte',
+    'Každé miesto z vašich ciest a zoznamov v jednom zobrazení, s pomenovanými zoznamami na zhromažďovanie a opätovné použitie',
   'admin.passkey.title': 'Prihlásenie prístupovým kľúčom',
   'admin.passkey.cardHint':
     'Umožnite používateľom prihlásiť sa pomocou prístupových kľúčov (WebAuthn). V predvolenom nastavení vypnuté.',
@@ -1051,7 +1051,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.description':
     'Jedno pripojenie pre asistenta a import rezervácií. MCP umožní iným AI aplikáciám používať TREK.',
   'admin.addons.ai.setup': 'Nastaviť AI',
-  'admin.addons.ai.dialogSub': 'Pripojenie, ktoré zdieľa asistent a AI spracovanie, a čo smie každý z nich.',
   'admin.addons.ai.tab.connection': 'Pripojenie',
   'admin.addons.ai.parsing.readsWith': 'Číta rezervácie pomocou',
   'admin.addons.ai.parsing.own': 'Vlastné pripojenie',
@@ -1159,5 +1158,8 @@ const admin: TranslationStrings = {
   'admin.servicesCard.title': 'Vyhľadávanie miest a trasovanie',
   'admin.servicesCard.hint':
     'Vlastné služby TREK, ktorý poskytovateľ odpovedá na vyhľadávanie a verejnú dopravu, a protokol vyhľadávania.',
+  'admin.atlasCompare.subtitle':
+    'Cestovatelia na tejto inštancii vidia rebríček Atlasu a navzájom svoje odznaky. Každý používateľ sa môže stále skryť.',
+  'admin.atlasCompare.title': 'Rebríček a profily',
 };
 export default admin;

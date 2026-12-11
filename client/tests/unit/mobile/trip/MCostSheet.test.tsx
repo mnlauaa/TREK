@@ -252,7 +252,7 @@ describe('MCostSheet', () => {
     fillBasics('Hotel', '100')
     expect(screen.queryByText(/live rate/)).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /^EUR/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Currency' }))
     fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'USD' } })
     fireEvent.click(screen.getByRole('button', { name: /^USD/ }))
 
@@ -440,7 +440,7 @@ describe('MCostSheet', () => {
     expect(screen.getByRole('dialog', { name: 'Edit expense' })).toBeInTheDocument()
     expect(nameField()).toHaveValue('Flight to Osaka')
     expect(catTrigger()).toHaveTextContent('Flights')
-    expect(screen.getByRole('button', { name: /^USD/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Currency' })).toHaveTextContent(/^USD/)
     expect(screen.getByRole('button', { name: 'bob' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Custom' })).toHaveClass('bg-m-act')
     // USD renders with a dot, so the total and both shares share this placeholder.
@@ -670,8 +670,7 @@ describe('MCostSheet', () => {
     renderSheet({ base: 'USD', editing })
 
     expect(totalField()).toHaveValue('100,00')
-    expect(screen.getByRole('button', { name: /^EUR/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^USD/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Currency' })).toHaveTextContent(/^EUR/)
 
     fireEvent.click(saveBtn())
     await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledWith(1, 12, expect.objectContaining({

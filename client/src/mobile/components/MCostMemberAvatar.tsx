@@ -36,6 +36,7 @@ export default function MCostMemberAvatar({
   const initial = (name || '?').charAt(0).toUpperCase();
   return (
     <span
+      aria-hidden
       className={`flex flex-none items-center justify-center rounded-full font-geist font-extrabold ${AVATAR_TONE[variant]}`}
       style={{ width: size, height: size, fontSize: Math.max(8, size * 0.42) }}
     >

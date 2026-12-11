@@ -283,7 +283,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.google': 'Google',
   'admin.transitProvider.transitousHint': '커뮤니티 GTFS 피드. 무료이며 키가 필요 없고 유럽 커버리지가 가장 좋습니다.',
   'admin.transitProvider.googleHint':
-    '위의 Google 키를 사용하여 Transitous에 데이터가 없는 지역을 처리합니다. 검색당 과금되며, 키가 없으면 Transitous를 사용합니다.',
+    '위의 Google 키로 대중교통 검색에 응답하며, 검색당 과금됩니다. Google이 경로를 찾지 못하면 키가 없을 때처럼 Transitous가 대신 응답합니다.',
   'admin.transitProvider.noKeyWarning':
     'Google이 선택되었지만 Google 키가 설정되지 않았습니다; 대중교통 검색은 여전히 Transitous를 사용합니다. 위의 API 키에서 키를 추가하세요.',
   'admin.transitProvider.personalKeyWarning':
@@ -830,8 +830,9 @@ const admin: TranslationStrings = {
   'admin.tabs.permissions': '권한',
   'admin.addons.catalog.journey.name': '여정',
   'admin.addons.catalog.journey.description': '체크인, 사진, 일별 이야기가 있는 여행 기록 및 여행 일지',
-  'admin.addons.catalog.collections.name': '컬렉션',
-  'admin.addons.catalog.collections.description': '어떤 여행의 장소든 이름 붙인 목록에 모아 다시 사용',
+  'admin.addons.catalog.collections.name': '내 장소',
+  'admin.addons.catalog.collections.description':
+    '여행과 목록에 있는 모든 장소를 한곳에 모으고, 이름 붙인 목록으로 수집해 다시 활용합니다',
   'admin.passkey.title': '패스키 로그인',
   'admin.passkey.cardHint': '사용자가 패스키(WebAuthn)로 로그인할 수 있게 합니다. 기본값은 꺼짐입니다.',
   'admin.passkey.login': '패스키 로그인 활성화',
@@ -975,7 +976,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.description':
     '어시스턴트와 예약 가져오기에 쓰는 연결 하나. MCP로 다른 AI 앱에서 TREK을 사용할 수 있습니다.',
   'admin.addons.ai.setup': 'AI 설정',
-  'admin.addons.ai.dialogSub': '어시스턴트와 AI 분석이 함께 쓰는 연결, 그리고 각각 할 수 있는 일.',
   'admin.addons.ai.tab.connection': '연결',
   'admin.addons.ai.parsing.readsWith': '예약을 읽는 연결',
   'admin.addons.ai.parsing.own': '전용 연결',
@@ -1081,5 +1081,8 @@ const admin: TranslationStrings = {
   'admin.contribute.prompt.thanks': '감사합니다. 이제 장소 정보가 공유됩니다.',
   'admin.servicesCard.title': '장소 검색 및 경로 안내',
   'admin.servicesCard.hint': 'TREK 자체 서비스, 검색과 대중교통에 응답하는 제공자, 그리고 검색 기록.',
+  'admin.atlasCompare.subtitle':
+    '이 인스턴스의 여행자는 Atlas 순위와 서로의 배지를 볼 수 있습니다. 각 사용자는 여전히 자신을 숨길 수 있습니다.',
+  'admin.atlasCompare.title': '순위와 프로필',
 };
 export default admin;

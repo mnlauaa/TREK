@@ -106,7 +106,7 @@ const trip: TranslationStrings = {
   'transit.durationLabel': 'Длительность',
   'transit.transfersLabel': 'Пересадки',
   'transit.walkLabel': 'Пешком',
-  'transit.searchHint': 'Ищите реальные маршруты и добавляйте их прямо в день — данные от Transitous.',
+  'transit.searchHint': 'Ищите реальные маршруты и добавляйте их прямо в день.',
   'trip.confirm.deletePlaceNight': 'Также будет удалено проживание, забронированное в «{name}».',
   'trip.confirm.deletePlaceBooked':
     'Также будут удалены проживание, забронированное в «{name}», бронирование «{booking}» и связанные расходы.',
@@ -124,11 +124,8 @@ const trip: TranslationStrings = {
     'Включайте и выключайте функции только для этой поездки. Это действует для всех участников.',
   'trip.addons.thisTripOnly': 'Только эта поездка',
   'trip.form.coverTitle': 'Обложка',
-  'trip.form.coverHint': 'Показывается на карточке поездки и вверху планировщика.',
   'trip.form.aboutTitle': 'Название и описание',
-  'trip.form.aboutHint': 'Как называется поездка и о чём она.',
   'trip.form.whenTitle': 'Даты и валюта',
-  'trip.form.whenHint': 'Когда поездка, в какой валюте платите и когда придёт напоминание.',
   'trip.tabs.journal': 'Дневник',
   'trip.journal.title': 'Дневник',
   'trip.journal.hint':

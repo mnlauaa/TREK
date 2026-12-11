@@ -1,3 +1,5 @@
+import { openCodeSessionHeaders } from '../../../utils/openCodeSession';
+import { openRouterRequestOptions } from '../../../utils/openRouterRequest';
 import { logWarn } from '../../audit/audit-log.logger';
 import type {
   AiChatClient,
@@ -9,6 +11,7 @@ import type {
   AiSource,
   AiToolCall,
 } from '../ai-chat-client.interface';
+import { AI_BASE_URLS } from '../ai-connections.constants';
 import { AiProviderError, errorCodeOf, isReasoningEffortRefusal, providerFailure } from './provider-errors';
 import {
   asCount,
@@ -24,8 +27,14 @@ import { imageDataUrl, toolImageCaption, toolImagesEndingAt } from './provider-i
 import { readSseEvents } from './sse-lines';
 import type { AiConnectionKind } from '@trek/shared';
 
+import { randomUUID } from 'node:crypto';
+
 /** The end of an OpenAI-compatible stream. */
 const DONE = '[DONE]';
+
+// Thread IDs are local to the database. Keep routing sessions distinct across
+// TREK processes that share an OpenRouter or OpenCode API key.
+const SESSION_NAMESPACE = randomUUID();
 
 /** The host of Gemini's OpenAI-compatible endpoint, which an admin may also enter as their own server. */
 const GEMINI_HOST = 'generativelanguage.googleapis.com';
@@ -89,6 +98,98 @@ function toChatMessage(message: AiChatMessage, model: string | undefined): Recor
   };
 }
 
+/** The prompt cache mark OpenRouter hands on to the model's own provider. */
+const CACHED = { type: 'ephemeral' } as const;
+
+/** The model families OpenRouter caches a prompt for only where the request marks it. */
+type CacheFamily = 'claude' | 'gemini';
+
+/**
+ * Whether the OpenRouter model caches a prompt only at the request's
+ * cache_control marks: Claude in every version, Gemini from 2.5 on. Any other
+ * model caches on its own or not at all, and its request stays as it was.
+ */
+export function openRouterCacheFamily(model: string): CacheFamily | null {
+  if (/^~?anthropic\/claude-/.test(model)) return 'claude';
+  if (/^~?google\/gemini-(?:2\.5|[3-9])/.test(model)) return 'gemini';
+  return null;
+}
+
+/** A message with its text marked for the cache: a plain text becomes one part, of parts the last text one. */
+function withCacheMark(message: Record<string, unknown>): Record<string, unknown> {
+  const content = message.content;
+  if (typeof content === 'string') {
+    return content ? { ...message, content: [{ type: 'text', text: content, cache_control: CACHED }] } : message;
+  }
+  if (!Array.isArray(content)) return message;
+  const parts = content.map((part: unknown) => asRecord(part));
+  let last = parts.length - 1;
+  // An empty text block takes no mark, so the last one with words does.
+  while (last >= 0 && !(parts[last]?.type === 'text' && asText(parts[last]?.text))) last--;
+  if (last < 0) return message;
+  const marked = parts.map((part, index) => (index === last ? { ...part, cache_control: CACHED } : part));
+  return { ...message, content: marked };
+}
+
+/** The index of the last message matching `test`, or -1. */
+function lastIndexOf<T>(messages: readonly T[], test: (message: T) => boolean): number {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message !== undefined && test(message)) return index;
+  }
+  return -1;
+}
+
+/**
+ * Where toChatMessages puts the request's last user message (the question of
+ * this turn), or -1: after the system message, and after every pictures
+ * message it put in before that one.
+ */
+function questionIndexOf(request: AiChatRequest): number {
+  const question = lastIndexOf(request.messages, (message) => message.role === 'user');
+  if (question < 0) return -1;
+  let pictures = 0;
+  for (let index = 0; index < question; index++) {
+    if (toolImagesEndingAt(request.messages, index).length > 0) pictures++;
+  }
+  return 1 + question + pictures;
+}
+
+/**
+ * Marks a Chat Completions request for the prompt cache of a model OpenRouter
+ * caches only on request, in the spirit of the Anthropic client's
+ * markHistoryForCache. Gemini reads only the last mark, so it gets one, on the
+ * last user message: the question of this turn, or the pictures a tool step
+ * just returned. Claude takes up to four. The instructions and the trip card go
+ * as two system parts marked each, read from the cache on every step. The end
+ * of the history is marked, which the next step of the turn starts from: the
+ * last user message, or a tool result after it, whose text part OpenRouter hands
+ * on to Anthropic as a marked tool_result block. The turn's question is marked
+ * too when anything followed it, so a step still hits the cache when the
+ * previous one added more than the cache looks back over.
+ * Always copies: the messages handed in stay as they were.
+ */
+function markChatForCache(
+  messages: Record<string, unknown>[],
+  request: AiChatRequest,
+  family: CacheFamily,
+): Record<string, unknown>[] {
+  const out = [...messages];
+  const endsHistory = (role: unknown) => role === 'user' || (family === 'claude' && role === 'tool');
+  const end = lastIndexOf(out, (message) => endsHistory(message.role));
+  if (end >= 0) out[end] = withCacheMark(out[end] ?? {});
+  if (family !== 'claude') return out;
+  const system = [request.system, request.context]
+    .filter((text): text is string => !!text)
+    .map((text) => ({ type: 'text', text, cache_control: CACHED }));
+  if (system.length > 0 && out[0]?.role === 'system') out[0] = { role: 'system', content: system };
+  const question = questionIndexOf(request);
+  if (question >= 0 && question !== end && out[question]?.role === 'user') {
+    out[question] = withCacheMark(out[question] ?? {});
+  }
+  return out;
+}
+
 /** Gemini signs a tool call on its first piece; the call has to go back with it or the next request is refused. */
 function thoughtSignatureOf(piece: Record<string, unknown>): string {
   return asText(asRecord(asRecord(piece.extra_content).google).thought_signature);
@@ -104,10 +205,13 @@ const FINISH_REASONS: Record<string, AiFinishReason> = { tool_calls: 'tool-calls
 /**
  * The OpenAI-compatible Chat Completions API, streamed: OpenAI itself, Gemini
  * (its `/v1beta/openai` endpoint), OpenRouter and an admin's own server. The
- * kind decides only what a request may carry: Gemini gets its narrower tool
- * schemas, also when an admin enters its endpoint as their own server, and
- * OpenAI the prompt cache key, which the others do not know. Gemini's thought
- * signatures come back as the turn's provider state.
+ * endpoint decides what a request may carry: Gemini gets its narrower tool
+ * schemas, also when an admin enters its endpoint as their own server. OpenAI
+ * gets the prompt cache key, and the OpenRouter API uses it as the routing
+ * session, as OpenCode does in its `x-opencode-session` header, which it
+ * requires. Claude and Gemini on OpenRouter cache only what the request marks,
+ * so their messages carry cache_control marks (markChatForCache). Gemini's
+ * thought signatures come back as the turn's provider state.
  *
  * No request names a reasoning effort, since a server that does not reason may
  * refuse the field. A reasoning model that takes function tools only without
@@ -127,6 +231,9 @@ export class OpenAiChatClient implements AiChatClient {
 
   /** Whether the server refused function tools with the model's reasoning, so they go out without it. */
   private toolsWithoutReasoning = false;
+
+  /** The session of a request that names no conversation; the client lives for one turn. */
+  private readonly turnSession = randomUUID();
 
   constructor(
     readonly kind: AiConnectionKind,
@@ -184,12 +291,25 @@ export class OpenAiChatClient implements AiChatClient {
     }
   }
 
+  /** The request's messages, marked for the prompt cache where OpenRouter's model caches only on request. */
+  private chatMessages(request: AiChatRequest): Record<string, unknown>[] {
+    const messages = toChatMessages(request, this.model);
+    const family = this.isOpenRouter() ? openRouterCacheFamily(this.model) : null;
+    return family ? markChatForCache(messages, request, family) : messages;
+  }
+
+  /** OpenRouter's own API, which takes the routing session and the cache marks. */
+  private isOpenRouter(): boolean {
+    return this.kind === 'openrouter' && this.baseUrl === AI_BASE_URLS.openrouter;
+  }
+
   private send(request: AiChatRequest, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const body = {
       model: this.model,
+      ...openRouterRequestOptions(this.baseUrl, this.model),
       stream: true,
       stream_options: { include_usage: true },
-      messages: toChatMessages(request, this.model),
+      messages: this.chatMessages(request),
       ...(request.tools.length > 0
         ? {
             tools: request.tools.map((tool) => ({
@@ -205,6 +325,7 @@ export class OpenAiChatClient implements AiChatClient {
         : {}),
       ...(this.toolsWithoutReasoning && request.tools.length > 0 ? { reasoning_effort: 'none' } : {}),
       ...(this.kind === 'openai' && request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
+      ...(this.isOpenRouter() && request.cacheKey ? { session_id: `${SESSION_NAMESPACE}:${request.cacheKey}` } : {}),
       ...(request.webSearch && this.webSearch ? { plugins: [{ id: 'web', max_results: 5 }] } : {}),
     };
     return openProviderStream(
@@ -217,6 +338,10 @@ export class OpenAiChatClient implements AiChatClient {
           'content-type': 'application/json',
           accept: 'text/event-stream',
           ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+          ...openCodeSessionHeaders(
+            this.baseUrl,
+            request.cacheKey ? `${SESSION_NAMESPACE}:${request.cacheKey}` : this.turnSession,
+          ),
         },
         body: JSON.stringify(body),
       },
