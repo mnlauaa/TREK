@@ -3,7 +3,6 @@
 // renders, which affordances a role gets, and that every child callback is wired
 // to the hook. The page follows the Page pattern, so useCollections is mocked and
 // each child is stubbed with a prop-driven button.
-import React from 'react'
 import { render, screen, fireEvent, cleanup } from '../../tests/helpers/render'
 import CollectionsPage from './CollectionsPage'
 
@@ -103,7 +102,7 @@ vi.mock('../components/Collections/AddPlaceToCollectionModal', () => ({
 vi.mock('../components/Collections/CollectionPlaceDetail', () => ({
   default: (p: {
     place: { id: number }
-    anchorRect: { left: number; width: number } | null
+    blocked?: boolean
     onClose: () => void
     onSetStatus: (s: string) => void
     onSave: (patch: Record<string, unknown>) => void
@@ -113,7 +112,7 @@ vi.mock('../components/Collections/CollectionPlaceDetail', () => ({
     onRate: (r: number) => void
   }) => (
     <div data-testid="detail">
-      <span data-testid="detail-anchored">{p.anchorRect ? 'docked' : 'sheet'}</span>
+      <span data-testid="detail-blocked">{p.blocked ? 'held' : 'free'}</span>
       <button type="button" onClick={p.onClose}>detail-close</button>
       <button type="button" onClick={() => p.onSetStatus('visited')}>detail-status</button>
       <button type="button" onClick={() => p.onSave({ notes: 'hi' })}>detail-save</button>
@@ -299,9 +298,25 @@ function makeHook(overrides: Hook = {}): Hook {
   }
 }
 
+/** The place view's props as the hook builds them, from the fixture's own handlers. */
+function withPlaceDetailProps(hook: Hook): Hook {
+  const call = (key: string, ...args: unknown[]) => (hook[key] as (...a: unknown[]) => unknown)(...args)
+  const id = () => (hook.selectedPlace as { id: number } | null)?.id
+  hook.placeDetailProps = {
+    onClose: hook.handleCloseDetail,
+    onSetStatus: hook.handleDetailStatus,
+    onSave: (patch: unknown) => call('updatePlace', id(), patch),
+    onUploadImage: (file: unknown) => call('uploadPlaceImage', id(), file),
+    onCopyToTrip: hook.openCopyForSelectedPlace,
+    onRemove: hook.handleDetailRemove,
+    onRate: (rating: unknown) => call('handleRatePlace', id(), rating),
+  }
+  return hook
+}
+
 /** Render the page for a hook fixture and hand the fixture back for assertions. */
 function renderPage(overrides: Hook = {}): Hook {
-  const hook = makeHook(overrides)
+  const hook = withPlaceDetailProps(makeHook(overrides))
   mockUseCollections.mockReturnValue(hook)
   render(<CollectionsPage />)
   return hook
@@ -619,9 +634,9 @@ describe('CollectionsPage — child wiring', () => {
 describe('CollectionsPage — detail sheet and modals', () => {
   const withPlace = { selectedPlace: { id: 10, name: 'Bar' }, selectedPlaceId: 10 }
 
-  it('FE-PAGE-COLLPAGE-032: the detail sheet docks over the list column on the split', () => {
+  it('FE-PAGE-COLLPAGE-032: the detail dialog is wired to the selected place', () => {
     const hook = renderPage(withPlace)
-    expect(screen.getByTestId('detail-anchored')).toHaveTextContent('docked')
+    expect(screen.getByTestId('detail-blocked')).toHaveTextContent('free')
 
     fireEvent.click(screen.getByText('detail-close'))
     expect(hook.handleCloseDetail).toHaveBeenCalled()
@@ -645,22 +660,17 @@ describe('CollectionsPage — detail sheet and modals', () => {
     expect(hook.handleRatePlace).toHaveBeenCalledWith(10, 4)
   })
 
-  it('FE-PAGE-COLLPAGE-033: without a split the detail is a full-width sheet', () => {
+  it('FE-PAGE-COLLPAGE-033: the detail is one dialog wherever it opens, also without a split or on the map alone', () => {
     renderPage({ ...withPlace, isWide: false })
-    expect(screen.getByTestId('detail-anchored')).toHaveTextContent('sheet')
-  })
-
-  it('FE-PAGE-COLLPAGE-034: on a narrow full map the detail opens as a sheet over the map', () => {
-    renderPage({ ...withPlace, view: 'map', isWide: false })
-    expect(screen.getByTestId('detail-anchored')).toHaveTextContent('sheet')
-  })
-
-  it('FE-PAGE-COLLPAGE-034b: on a wide full map the detail docks on the map\'s edge, once the map is measured', () => {
-    renderPage({ ...withPlace, view: 'map' })
-    expect(screen.getByTestId('detail-anchored')).toHaveTextContent('docked')
+    expect(screen.getByTestId('detail')).toBeInTheDocument()
     cleanup()
-    renderPage({ ...withPlace, view: 'map', mapColRect: null })
-    expect(screen.getByTestId('detail-anchored')).toHaveTextContent('sheet')
+    renderPage({ ...withPlace, view: 'map' })
+    expect(screen.getByTestId('detail-blocked')).toHaveTextContent('free')
+  })
+
+  it('FE-PAGE-COLLPAGE-034: while the copy dialog is open over it the detail holds still', () => {
+    renderPage({ ...withPlace, copyIds: [10] })
+    expect(screen.getByTestId('detail-blocked')).toHaveTextContent('held')
   })
 
   it('FE-PAGE-COLLPAGE-035: the add-place modal is bound to the active list', () => {

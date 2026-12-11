@@ -5,6 +5,7 @@ import type { AppSettingsRepository } from '../../db/repositories/AppSettings.re
 import type { SettingsRepository } from '../../db/repositories/Settings.repository';
 import { readAppSetting, resolveAppSetting, type AppSettingKey } from '../common/app-settings.registry';
 import { decrypt_api_key, maybe_encrypt_api_key } from '../common/crypto/apiKeyCrypto';
+import { ntfyServerSettingChanges } from '../common/ntfy-server';
 import { UnitOfWork } from '../database/unit-of-work';
 import { TripMembershipService } from '../trip-membership/trip-membership.service';
 import { InjectRepository } from '@mikro-orm/nestjs';
@@ -123,6 +124,34 @@ const VALID_VALUES: Partial<Record<DefaultableKey, unknown[]>> = {
   llm_provider: ['local', 'openai', 'anthropic'],
   routing_valhalla_provider: [...valhallaProviderSchema.options],
 };
+
+/**
+ * Set on a user's settings when they pick a map provider themselves, and only by
+ * this service: a client patch naming it is dropped, `false` included, so no
+ * client can take a choice back. A managed install puts Mapbox in place of a
+ * Leaflet row that carries no such mark (see `managedMapboxReplaces`).
+ */
+export const MAP_PROVIDER_CHOSEN_KEY = 'map_provider_chosen';
+
+/** The admin default's counterpart of {@link MAP_PROVIDER_CHOSEN_KEY}, in app_settings. */
+const MAP_PROVIDER_DEFAULT_CHOSEN_KEY: AppSettingKey = 'map_provider_default_chosen';
+
+/** User settings only the server writes. */
+const SERVER_OWNED_SETTING_KEYS = new Set<string>([MAP_PROVIDER_CHOSEN_KEY]);
+
+/** Whether `key` is written by the server alone, never from a client's patch. */
+export function isServerOwnedSetting(key: string): boolean {
+  return SERVER_OWNED_SETTING_KEYS.has(key);
+}
+
+function isMapProvider(value: unknown): boolean {
+  return VALID_VALUES.map_provider?.includes(value) === true;
+}
+
+/** An empty user value defers to the admin default (#1634). */
+function isEmptySetting(value: unknown): boolean {
+  return value === '' || value === null || value === undefined;
+}
 
 const BOOLEAN_KEYS = new Set<DefaultableKey>([
   'blur_booking_codes',
@@ -294,6 +323,11 @@ export class SettingsService {
           : JSON.stringify(key === 'common_currencies' ? commonCurrencyListSchema.parse(value) : value);
         await this.appSettings.setValue(appKey, stored);
       }
+      // An admin provider change and its marker are one transaction.
+      if (Object.hasOwn(partial, 'map_provider')) {
+        if (partial.map_provider == null) await this.appSettings.deleteValue(MAP_PROVIDER_DEFAULT_CHOSEN_KEY);
+        else await this.appSettings.setValue(MAP_PROVIDER_DEFAULT_CHOSEN_KEY, 'true');
+      }
     });
   }
 
@@ -340,11 +374,7 @@ export class SettingsService {
       merged[key] = MASKED_SETTING_KEYS.has(key) ? (value ? MASKED_SETTING_VALUE : '') : value;
     }
     for (const [key, value] of Object.entries(userSettings)) {
-      if (
-        DEFAULTABLE_USER_SETTING_KEY_SET.has(key) &&
-        (value === '' || value === null || value === undefined) &&
-        key in adminDefaults
-      ) {
+      if (DEFAULTABLE_USER_SETTING_KEY_SET.has(key) && isEmptySetting(value) && key in adminDefaults) {
         continue; // empty user value → keep the admin default
       }
       merged[key] = value;
@@ -354,11 +384,12 @@ export class SettingsService {
     // instance, so it is injected here rather than stored per user: the token is
     // the operator's, it is a public pk.* that has to reach the browser anyway,
     // and nobody should be able to save a different one over it. GL is the
-    // default there too, since a token is always present.
+    // default there too, since a token is always present, but never over a
+    // provider somebody picked.
     const managedMaps = readEnv().maps;
     if (readEnv().managed.enabled && managedMaps.mapboxToken) {
       merged.mapbox_access_token = managedMaps.mapboxToken;
-      if (!merged.map_provider || merged.map_provider === 'leaflet') {
+      if (await this.managedMapboxReplaces(merged.map_provider, userSettings)) {
         merged.map_provider = 'mapbox-gl';
       }
     }
@@ -380,9 +411,57 @@ export class SettingsService {
     });
   }
 
+  /**
+   * Whether a managed install shows Mapbox in place of `provider`, the merged
+   * value: when there is none, or when it is a Leaflet nobody chose. Before the
+   * choice marks existed every save wrote all fields (#1634), so a Leaflet row
+   * without its mark is most likely that and keeps reading as Mapbox, as it
+   * always has. A Leaflet the user or the admin picked stays Leaflet.
+   */
+  private async managedMapboxReplaces(provider: unknown, userSettings: Record<string, unknown>): Promise<boolean> {
+    if (!provider) return true;
+    if (provider !== 'leaflet') return false;
+    if (!isEmptySetting(userSettings.map_provider)) return userSettings[MAP_PROVIDER_CHOSEN_KEY] !== true;
+    return (await readAppSetting(this.appSettings, MAP_PROVIDER_DEFAULT_CHOSEN_KEY)) !== 'true';
+  }
+
+  /**
+   * Marks the user's map provider as their own choice when this write changes
+   * what they see. Saving the form unchanged writes the provider shown (#1634)
+   * and is no choice; a switch is one, on a managed install too, where the
+   * provider shown may be the Mapbox put in place of an unmarked Leaflet row.
+   * The mark is only ever set, so a later save cannot take it away.
+   */
+  private async recordMapProviderChoice(userId: number, entries: [string, unknown][]): Promise<void> {
+    const provider = entries.find(([key]) => key === 'map_provider')?.[1];
+    if (!isMapProvider(provider)) return;
+    if ((await this.getUserSettings(userId)).map_provider === provider) return;
+    await this.settings.upsertForUser(userId, MAP_PROVIDER_CHOSEN_KEY, serializeValue(MAP_PROVIDER_CHOSEN_KEY, true));
+  }
+
+  /**
+   * A stored ntfy token is a credential for the server saved with it. A write
+   * that moves `ntfy_server` somewhere else without bringing a new token clears
+   * the stored one, so the token never follows the setting to a server it was
+   * not given for. Read inside the caller's transaction, before its writes.
+   */
+  private async unbindNtfyToken(userId: number, entries: [string, unknown][]): Promise<void> {
+    const server = entries.find(([key]) => key === 'ntfy_server');
+    if (!server || entries.some(([key]) => key === 'ntfy_token')) return;
+    const previous = await this.getDecryptedUserSetting(userId, 'ntfy_server');
+    if (!ntfyServerSettingChanges(previous, server[1])) return;
+    await this.settings.upsertForUser(userId, 'ntfy_token', serializeValue('ntfy_token', ''));
+  }
+
+  /** Writes one of the user's settings; a key only the server writes is left as it is. */
   async upsertSetting(userId: number, key: string, value: unknown) {
+    if (isServerOwnedSetting(key)) return;
     const prepared = await this.prepareValue(userId, key, value);
-    await this.settings.upsertForUser(userId, key, serializeValue(key, prepared));
+    await this.uow.transactional(async () => {
+      await this.recordMapProviderChoice(userId, [[key, prepared]]);
+      await this.unbindNtfyToken(userId, [[key, prepared]]);
+      await this.settings.upsertForUser(userId, key, serializeValue(key, prepared));
+    });
   }
 
   async bulkUpsertSettings(userId: number, settings: Record<string, unknown>) {
@@ -390,8 +469,13 @@ export class SettingsService {
     await this.uow.transactional(async () => {
       // The client echoes redacted secrets back unchanged — skip them so a
       // bulk save can never overwrite a stored secret with the mask (the
-      // single-upsert route has the same no-op in the controller).
-      const entries = Object.entries(settings).filter(([, value]) => value !== MASKED_SETTING_VALUE);
+      // single-upsert route has the same no-op in the controller). A key only
+      // the server writes is skipped the same way.
+      const entries = Object.entries(settings).filter(
+        ([key, value]) => value !== MASKED_SETTING_VALUE && !isServerOwnedSetting(key),
+      );
+      await this.recordMapProviderChoice(userId, entries);
+      await this.unbindNtfyToken(userId, entries);
       for (const [key, prepared] of await this.prepareValues(userId, entries)) {
         await this.settings.upsertForUser(userId, key, serializeValue(key, prepared));
         written++;

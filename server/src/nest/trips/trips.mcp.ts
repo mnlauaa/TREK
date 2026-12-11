@@ -1,7 +1,8 @@
 import { ADDON_IDS } from '../../addons';
-import { canRead, canReadTrips, canDeleteTrips } from '../../mcp/scopes';
+import { canRead, canReadTrips, canDeleteTrips, staysForScopes } from '../../mcp/scopes';
 import { noAccess, permissionDenied } from '../../mcp/tools/_shared';
 import {
+  ANY_SESSION,
   McpController,
   Tool,
   Resource,
@@ -35,6 +36,9 @@ import {
   MAX_TRIP_DAYS,
   tripCalendarDayEventsSchema,
   tripUpdateRequestSchema,
+  tripTagNamesSchema,
+  tripTagNameSchema,
+  tripTagKey,
   type TripCostsMode,
 } from '@trek/shared';
 
@@ -149,6 +153,7 @@ export class TripsMcp {
         .max(30)
         .optional()
         .describe('How many days before departure the pre-trip reminder fires (default 3). 0 turns the reminder off.'),
+      tags: tripTagNamesSchema.optional().describe('Custom tags for the trip itself, such as City break or Work'),
     },
     annotations: TOOL_ANNOTATIONS_NON_IDEMPOTENT,
     access: { group: 'trips', mode: 'write' },
@@ -162,6 +167,7 @@ export class TripsMcp {
       currency,
       day_count,
       reminder_days,
+      tags,
     }: {
       title: string;
       description?: string;
@@ -170,6 +176,7 @@ export class TripsMcp {
       currency?: string;
       day_count?: number;
       reminder_days?: number;
+      tags?: string[];
     },
     ctx: McpContext,
   ) {
@@ -191,7 +198,7 @@ export class TripsMcp {
     }
     try {
       const { trip } = await this.tripWrites.create(
-        { title, description, start_date, end_date, currency, day_count, reminder_days },
+        { title, description, start_date, end_date, currency, day_count, reminder_days, ...(tags ? { tags } : {}) },
         await this.listWriter(ctx.userId),
       );
       return ok({ trip });
@@ -256,6 +263,21 @@ export class TripsMcp {
       costs_mode: tripUpdateRequestSchema.shape.costs_mode.describe(
         'How the trip keeps its costs: split (who paid and who shares each expense, with settling up) or totals (what the trip costs, nothing split). Who paid and the shares stay stored either way. Needs the budget_edit permission rather than trip_edit',
       ),
+      tags: tripTagNamesSchema
+        .optional()
+        .describe(
+          'Replace all custom tags on the trip. Send an empty array to clear them. Cannot be combined with add_tags or remove_tags',
+        ),
+      add_tags: tripTagNamesSchema
+        .optional()
+        .describe(
+          'Assign existing or new custom tags to the trip, keeping its other tags. Tag names are matched case-insensitively',
+        ),
+      remove_tags: tripTagNamesSchema
+        .optional()
+        .describe(
+          'Remove these custom tags from this trip only. Other tags stay assigned. Removals apply before additions',
+        ),
     },
     annotations: TOOL_ANNOTATIONS_WRITE,
     access: { group: 'trips', mode: 'write' },
@@ -275,6 +297,9 @@ export class TripsMcp {
       reminder_days,
       date_shift_mode,
       costs_mode,
+      tags,
+      add_tags,
+      remove_tags,
     }: {
       tripId: number;
       title?: string;
@@ -289,6 +314,9 @@ export class TripsMcp {
       reminder_days?: number;
       date_shift_mode?: 'keep_bookings' | 'shift_all';
       costs_mode?: TripCostsMode;
+      tags?: string[];
+      add_tags?: string[];
+      remove_tags?: string[];
     },
     ctx: McpContext,
   ) {
@@ -310,12 +338,17 @@ export class TripsMcp {
       day_count,
       reminder_days,
       costs_mode,
+      ...(tags ? { tags } : {}),
     };
     // The rights PUT /api/trips/:id asks for, field by field: archiving, the cover and the costs mode have their own.
     const granted = await Promise.all(
-      tripUpdatePermissions(fields).map(({ action }) => this.guards.hasTripPermission(action, tripId, ctx.userId)),
+      tripUpdatePermissions({ ...fields, tags: tags ?? add_tags ?? remove_tags }).map(({ action }) =>
+        this.guards.hasTripPermission(action, tripId, ctx.userId),
+      ),
     );
     if (granted.includes(false)) return permissionDenied();
+    if (tags !== undefined && (add_tags !== undefined || remove_tags !== undefined))
+      return errorResult('tags cannot be combined with add_tags or remove_tags.');
     if (clear_dates && (start_date || end_date))
       return errorResult('clear_dates cannot be combined with start_date or end_date.');
     if (start_date) {
@@ -339,7 +372,7 @@ export class TripsMcp {
       const { updatedTrip, removedDays, boundaries } = await this.trips.update(
         tripId,
         ctx.userId,
-        { ...fields, date_shift_mode },
+        { ...fields, date_shift_mode, add_tags, remove_tags },
         role,
       );
       this.guards.safeBroadcast(tripId, 'trip:updated', { trip: updatedTrip });
@@ -391,20 +424,32 @@ export class TripsMcp {
     return ok({ success: true, tripId });
   }
 
-  // list_trips and get_trip_summary are always registered regardless of OAuth scopes —
+  // list_trips and get_trip_summary are open to every session whatever its OAuth scopes:
   // they are navigation tools that any MCP client needs to discover trip IDs.
+  // get_trip_summary gates each of its sections on the matching read scope.
   @Tool({
     name: 'list_trips',
     description:
-      'List all trips the current user owns or is a member of. Use this for trip discovery before calling get_trip_summary.',
+      'List all trips the current user owns or is a member of. Use this for trip discovery before calling get_trip_summary. Without a trips scope each trip carries only its id, title and is_archived.',
     inputSchema: {
       include_archived: z.boolean().optional().describe('Include archived trips (default false)'),
+      tag: tripTagNameSchema.optional().describe('Only include trips with this custom tag, matched case-insensitively'),
     },
     annotations: TOOL_ANNOTATIONS_READONLY,
+    access: ANY_SESSION,
   })
-  async listTrips({ include_archived }: { include_archived?: boolean }, ctx: McpContext) {
+  async listTrips({ include_archived, tag }: { include_archived?: boolean; tag?: string }, ctx: McpContext) {
     const notice = ctx.getDeprecationNotice ? ctx.getDeprecationNotice() : null;
-    const trips = await this.trips.list(ctx.userId, include_archived ? null : 0);
+    const accessible = await this.trips.list(ctx.userId, include_archived ? null : 0);
+    const tagKey = tag ? tripTagKey(tag) : null;
+    const matching = tagKey
+      ? accessible.filter((trip) => trip.tags?.some((name) => tripTagKey(name) === tagKey))
+      : accessible;
+    // A session without a trips scope gets the list to find a trip by, not what
+    // the trip holds: its description, dates, owner and counts need trips:read.
+    const trips = canReadTrips(ctx.scopes)
+      ? matching
+      : matching.map(({ id, title, is_archived }) => ({ id, title, is_archived }));
     if (notice)
       return {
         isError: true as const,
@@ -426,6 +471,7 @@ export class TripsMcp {
       tripId: idSchema,
     },
     annotations: TOOL_ANNOTATIONS_READONLY,
+    access: ANY_SESSION,
   })
   async getTripSummary({ tripId }: { tripId: number }, ctx: McpContext) {
     if (!(await this.trips.canAccessTrip(tripId, ctx.userId))) return noAccess();
@@ -465,8 +511,9 @@ export class TripsMcp {
       days: R ? summary.days : undefined,
       // Accommodations are "accommodation details" under reservations:read too
       // (see SCOPE_INFO) and pair with reservations in the share payload, so a
-      // reservations-scoped token keeps them — gate on either read scope.
-      accommodations: R || canReadRes ? summary.accommodations : undefined,
+      // reservations-scoped token keeps them — gate on either read scope. The
+      // booking reference and notes of a stay need reservations read.
+      accommodations: R || canReadRes ? staysForScopes(summary.accommodations, ctx.scopes) : undefined,
       reservations: canReadRes ? summary.reservations : undefined,
       packing: canReadPacking ? summary.packing : undefined,
       budget: canReadBudget ? summary.budget : undefined,
@@ -691,7 +738,7 @@ export class TripsMcp {
   @Tool({
     name: 'export_trip_ics',
     description:
-      "Export a trip's itinerary and reservations as iCalendar (.ics) format text. Useful for importing into calendar apps.",
+      "Export a trip's itinerary and reservations as iCalendar (.ics) format text. Useful for importing into calendar apps. The reservations are left out unless the session may read them (reservations:read).",
     inputSchema: {
       tripId: idSchema,
       dayEvents: tripCalendarDayEventsSchema
@@ -706,7 +753,8 @@ export class TripsMcp {
   async exportTripIcs({ tripId, dayEvents }: { tripId: number; dayEvents?: boolean }, ctx: McpContext) {
     if (!(await this.trips.canAccessTrip(tripId, ctx.userId))) return noAccess();
     try {
-      const { ics, filename } = await this.calendar.exportICS(tripId, { dayEvents });
+      const includeReservations = canRead(ctx.scopes, 'reservations');
+      const { ics, filename } = await this.calendar.exportICS(tripId, { dayEvents, includeReservations });
       return ok({ ics, filename });
     } catch {
       return { content: [{ type: 'text' as const, text: 'Trip not found.' }], isError: true };
@@ -766,6 +814,7 @@ export class TripsMcp {
     argsSchema: {
       tripId: tripIdPromptArg.describe('Trip ID to summarize'),
     },
+    access: (ctx) => canReadTrips(ctx.scopes),
   })
   async tripSummaryPrompt({ tripId }: { tripId: number }, ctx: McpContext) {
     if (!(await this.trips.canAccessTrip(tripId, ctx.userId))) {
@@ -781,21 +830,25 @@ export class TripsMcp {
     }
     const { trip, days, members, budget, packing, reservations, collab_notes } = summary as any;
     const memberList = [members?.owner, ...(members?.collaborators || [])].filter(Boolean);
-    // A section whose addon is off for this trip is left out, as get_trip_summary leaves it out.
+    // A section whose addon is off for this trip, or whose read scope the session
+    // lacks, is left out, as get_trip_summary leaves it out.
     const [packingOn, budgetOn, collabOn] = await Promise.all(
       [ADDON_IDS.PACKING, ADDON_IDS.BUDGET, ADDON_IDS.COLLAB].map((id) => this.addons.isEnabledForTrip(tripId, id)),
     );
+    const showPacking = packingOn && canRead(ctx.scopes, 'packing');
+    const showBudget = budgetOn && canRead(ctx.scopes, 'budget');
+    const showNotes = collabOn && canRead(ctx.scopes, 'collab');
     const sections = [
-      packingOn ? `Packing: ${packing?.checked || 0}/${packing?.total || 0} items packed\n` : '',
-      budgetOn ? `Budget: ${budget?.total || 0} ${trip?.currency || 'EUR'} total\n` : '',
+      showPacking ? `Packing: ${packing?.checked || 0}/${packing?.total || 0} items packed\n` : '',
+      showBudget ? `Budget: ${budget?.total || 0} ${trip?.currency || 'EUR'} total\n` : '',
+      canRead(ctx.scopes, 'reservations') ? `Reservations: ${reservations?.length || 0}\n` : '',
     ].join('');
-    const notes = collabOn ? `Collab Notes: ${collab_notes?.length || 0}\n` : '';
+    const notes = showNotes ? `Collab Notes: ${collab_notes?.length || 0}\n` : '';
     const text = `Trip: ${trip?.title || 'Untitled'}${trip?.description ? `\n${trip.description}` : ''}
 Dates: ${trip?.start_date || '?'} to ${trip?.end_date || '?'}
 Members: ${memberList.length} (${memberList.map((m: any) => m.name || m.email).join(', ') || 'none'})
 Days: ${days?.length || 0}
-${sections}Reservations: ${reservations?.length || 0}
-${notes}${days?.map((d: any, i: number) => `Day ${i + 1} (${d.date}): ${d.assignments?.length || 0} places${d.title ? ` - ${d.title}` : ''}`).join('\n') || 'No days yet'}`;
+${sections}${notes}${days?.map((d: any, i: number) => `Day ${i + 1} (${d.date}): ${d.assignments?.length || 0} places${d.title ? ` - ${d.title}` : ''}`).join('\n') || 'No days yet'}`;
     return {
       description: `Summary of trip "${trip?.title || tripId}"`,
       messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }],

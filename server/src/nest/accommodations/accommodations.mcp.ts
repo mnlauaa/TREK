@@ -1,3 +1,4 @@
+import { staysForScopes } from '../../mcp/scopes';
 import { noAccess, permissionDenied } from '../../mcp/tools/_shared';
 import {
   McpController,
@@ -258,7 +259,7 @@ export class AccommodationsMcp {
       check_in: z.string().max(10).optional(),
       check_in_end: z.string().max(10).optional().describe('Check-in window end time e.g. "20:00"'),
       check_out: z.string().max(10).optional(),
-      confirmation: z.string().max(100).optional(),
+      confirmation: z.string().max(100).nullable().optional().describe('Booking reference, or null to clear it'),
       notes: z.string().max(1000).optional(),
     },
     annotations: TOOL_ANNOTATIONS_WRITE,
@@ -285,7 +286,7 @@ export class AccommodationsMcp {
       check_in?: string;
       check_in_end?: string;
       check_out?: string;
-      confirmation?: string;
+      confirmation?: string | null;
       notes?: string;
     },
     ctx: McpContext,
@@ -333,14 +334,14 @@ export class AccommodationsMcp {
   @Tool({
     name: 'list_accommodations',
     description:
-      'List where a trip sleeps, stay by stay: the place, its address and position, the check-in and check-out days with their times, and the booking linked to it, its reference included, as the trip-accommodations resource reads them.',
+      'List where a trip sleeps, stay by stay: the place, its address and position, the check-in and check-out days with their times, and the booking linked to it, as the trip-accommodations resource reads them. The booking reference, the notes and the title of the linked booking come back only with reservations:read, null without it.',
     inputSchema: listAccommodationsRequestSchema.shape,
     annotations: TOOL_ANNOTATIONS_READONLY,
     access: { group: 'trips', mode: 'read' },
   })
   async listAccommodations({ tripId }: ListAccommodationsRequest, ctx: McpContext) {
     if (!(await this.accommodations.verifyTripAccess(tripId, ctx.userId))) return noAccess();
-    return ok({ accommodations: await this.accommodations.listAccommodations(tripId) });
+    return ok({ accommodations: staysForScopes(await this.accommodations.listAccommodations(tripId), ctx.scopes) });
   }
 
   @ResourceTemplate({
@@ -363,7 +364,7 @@ export class AccommodationsMcp {
         ],
       };
     }
-    const accommodations = await this.accommodations.listAccommodations(id);
+    const accommodations = staysForScopes(await this.accommodations.listAccommodations(id), ctx.scopes);
     return {
       contents: [
         {

@@ -275,10 +275,37 @@ export function canWrite(scopes: string[] | null, group: ScopeGroup): boolean {
   return scopes.includes(`${group}:write`);
 }
 
+/**
+ * The kinds of a person's copies of a place an edit or a vote through this
+ * token may reach: trip places with `places:write`, saved places with
+ * `collections:write` (place-copies.port.ts).
+ */
+export function placeCopyReach(scopes: string[] | null): { trips: boolean; lists: boolean } {
+  return { trips: canWrite(scopes, 'places'), lists: canWrite(scopes, 'collections') };
+}
+
 /** group:read OR group:write grant read access */
 export function canRead(scopes: string[] | null, group: ScopeGroup): boolean {
   if (!scopes) return true;
   return scopes.some((s) => s === `${group}:read` || s === `${group}:write`);
+}
+
+/** The booking fields a stay row carries next to its place, days and times. */
+interface StayBookingFields {
+  confirmation?: string | null;
+  notes?: string | null;
+  reservation_title?: string | null;
+}
+
+/**
+ * Stays as a session may read them. A hotel booking keeps its reference and its
+ * notes on the stay as well, so without reservations read those come back null,
+ * with the title of the linked booking; the place, the days and the check-in and
+ * check-out stay as they are.
+ */
+export function staysForScopes<T extends StayBookingFields>(stays: T[], scopes: string[] | null): T[] {
+  if (canRead(scopes, 'reservations')) return stays;
+  return stays.map((stay) => ({ ...stay, confirmation: null, notes: null, reservation_title: null }));
 }
 
 /** trips:delete is a separate scope from trips:write */

@@ -245,7 +245,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.transitousHint':
     'Közösségi GTFS adatforrások. Ingyenes és kulcs nélküli, Európában a legjobb lefedettséggel.',
   'admin.transitProvider.googleHint':
-    'A fenti Google-kulcsot használja azokhoz a régiókhoz, amelyekhez a Transitousnak nincs adata. Keresésenként számlázódik; amíg nincs kulcs, a Transitous fut.',
+    'A tömegközlekedési keresésre a fenti Google-kulccsal válaszol, keresésenként számlázva. Ahol a Google nem talál útvonalat, ott a Transitous válaszol helyette, ahogy akkor is, amíg nincs kulcs.',
   'admin.transitProvider.noKeyWarning':
     'A Google van kiválasztva, de nincs beállítva Google-kulcs; a közlekedési keresés továbbra is a Transitous-t használja. Adj hozzá kulcsot a fenti API-kulcsoknál.',
   'admin.transitProvider.personalKeyWarning':
@@ -891,9 +891,9 @@ const admin: TranslationStrings = {
   'admin.addons.catalog.journey.name': 'Útinaplók',
   'admin.addons.catalog.journey.description':
     'Utazáskövetés és útinapló bejelentkezésekkel, fotókkal és napi történetekkel',
-  'admin.addons.catalog.collections.name': 'Gyűjtemények',
+  'admin.addons.catalog.collections.name': 'Helyeim',
   'admin.addons.catalog.collections.description':
-    'Gyűjtsd össze bármely utazás helyeit elnevezett listákba, és használd fel őket újra',
+    'Minden hely az utazásaidból és a listáidból egy nézetben, elnevezett listákkal a gyűjtéshez és az újrahasznosításhoz',
   'admin.passkey.title': 'Passkey-bejelentkezés',
   'admin.passkey.cardHint':
     'Engedélyezd a felhasználóknak a bejelentkezést passkey-vel (WebAuthn). Alapból kikapcsolva.',
@@ -1052,8 +1052,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.description':
     'Egy kapcsolat az asszisztensnek és a foglalások beolvasásának. Az MCP-vel más MI-alkalmazások is használhatják a TREK-et.',
   'admin.addons.ai.setup': 'MI beállítása',
-  'admin.addons.ai.dialogSub':
-    'A kapcsolat, amelyen az asszisztens és az MI-feldolgozás osztozik, és hogy melyik mit tehet.',
   'admin.addons.ai.tab.connection': 'Kapcsolat',
   'admin.addons.ai.parsing.readsWith': 'A foglalásokat ezzel olvassa',
   'admin.addons.ai.parsing.own': 'Saját kapcsolat',
@@ -1163,5 +1161,8 @@ const admin: TranslationStrings = {
   'admin.servicesCard.title': 'Helykeresés és útvonaltervezés',
   'admin.servicesCard.hint':
     'A TREK saját szolgáltatásai, melyik szolgáltató válaszol a keresésre és a tömegközlekedésre, valamint a keresési napló.',
+  'admin.atlasCompare.subtitle':
+    'Az ezen a példányon lévő utazók látják az Atlas-rangsort és egymás jelvényeit. Mindenki továbbra is elrejtheti magát.',
+  'admin.atlasCompare.title': 'Rangsor és profilok',
 };
 export default admin;

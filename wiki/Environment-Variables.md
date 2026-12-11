@@ -318,7 +318,7 @@ randomly generated password that is printed to the server log. Once any user exi
 
 ## AI Assistant
 
-The AI Assistant addon has no environment variables for its provider. The AI connection (provider, API key or sign-in) is set up inside TREK, and its secrets are encrypted with `ENCRYPTION_KEY`. `LLM_TIMEOUT_MS` and `LLM_MAX_OUTPUT_TOKENS` under [Booking Import](#booking-import-kde-itinerary) bound the AI calls.
+Set up the AI connection (provider, API key or sign-in) inside TREK. Its secrets are encrypted with `ENCRYPTION_KEY`. `OPENROUTER_PROVIDER` optionally fixes the upstream provider for an OpenRouter connection. See [Advanced / Tuning](#advanced--tuning) for the AI call limits.
 
 ---
 
@@ -366,7 +366,7 @@ both come back empty. `LOG_LEVEL=debug` additionally passes the extractor's raw 
 the Reservations panel is hidden only when **neither** extractor is available — an instance running the AI Parsing
 addon still offers it with `bookingImport: false`.
 
-Booking import can also fall back to an AI model for documents KDE Itinerary can't read. That feature (the **AI Parsing** addon) is configured in the UI; the only environment variables it reads are `LLM_TIMEOUT_MS` and `LLM_MAX_OUTPUT_TOKENS` below. See [AI-Booking-Import](AI-Booking-Import).
+Booking import can also fall back to an AI model for documents KDE Itinerary can't read. Configure the **AI Parsing** addon in the UI. The limits and the optional OpenRouter provider are listed under [Advanced / Tuning](#advanced--tuning). See [AI-Booking-Import](AI-Booking-Import).
 
 ---
 
@@ -494,6 +494,16 @@ own website, which will differ by a few hundred metres.
 
 ---
 
+## Map Hosts
+
+The GL maps (MapLibre GL and Mapbox GL) load their tiles and styles with `fetch`, which the Content-Security-Policy only allows from the hosts TREK ships with. The classic 2D map loads raster tiles as images, which any https host may serve. A map template on a host of your own, such as a self-hosted tile server, therefore needs that host listed here before a GL map can draw it.
+
+| Variable                  | Description | Default |
+| ------------------------- | ----------- | ------- |
+| `MAP_EXTRA_CONNECT_HOSTS` | Hosts of your own map tiles or vector styles, comma-separated. Each entry is a host name (`tiles.example.com`), optionally with a port (`tiles.example.com:8443`) or as a wildcard over its subdomains (`*.tiles.example.com`). https is implied, so an entry carries no scheme, path or user. Every entry is added to the Content-Security-Policy `connect-src` and told to the app, which draws a template on a host outside the list with the classic 2D map instead. The list is read once at startup, entries are compared in lower case, and an entry that is not a plain host name (`https://tiles.example.com`, `*.com`, `localhost`) aborts startup. A reverse proxy that sets its own Content-Security-Policy has to allow the same hosts. | unset |
+
+---
+
 ## Storage & Paths
 
 Storage backends and category assignment are configured in
@@ -507,9 +517,9 @@ through environment variables. `TREK_PLACE_PHOTO_DIR` below is unaffected.
 | `BACKUP_UPLOAD_LIMIT_MB`     | Maximum **compressed** size (in MB) of a restore-backup archive that may be uploaded. Raise it if your backups (which include the `uploads/` directory) exceed the default. Non-positive or invalid values abort startup. | `500`                   |
 | `RESTORE_FROM_BACKUP` | Path to a backup ZIP to restore on the **first** start, before any setup. Only acts while no database exists; afterwards it is ignored with a warning. A backup that fails the restore checks stops the start. See [Backups](Backups#restoring-on-a-new-install-before-setup). | none |
 | `BACKUP_MAX_DECOMPRESSED_MB` | Maximum **decompressed** size (in MB) of a restore-backup archive — the zip-bomb guard. Independent of `BACKUP_UPLOAD_LIMIT_MB` and enforced on both restore paths, so a restore that fits the upload cap can still be refused with `Backup exceeds the maximum decompressed size.` Raise both when restoring a very large instance. | `5120` (5 GB)          |
-| `TREK_DB_URL`                | Run TREK on a PostgreSQL database instead of the SQLite file: `postgres://user:password@host:5432/database` (or `postgresql://`). Needs PostgreSQL 14 to 18, an empty database of its own and a role that is not a superuser. Percent-encode special characters in the password. See [Database: Postgres](Database-Postgres). | unset (SQLite) |
+| `TREK_DB_URL`                | Run TREK on a PostgreSQL database instead of the SQLite file: `postgres://user:password@host:5432/database` (or `postgresql://`). Needs PostgreSQL 14 to 19, an empty database of its own and a role that is not a superuser. Percent-encode special characters in the password. See [Database: Postgres](Database-Postgres). | unset (SQLite) |
 | `TREK_DB_POOL_MAX`           | Most connections TREK opens to the PostgreSQL database, from 1 to 100. Unused on SQLite. | `10` |
-| `TREK_DB_PG_BIN_DIR`         | Directory holding `pg_dump`, `pg_restore` and `psql`, which back up and restore a PostgreSQL database. Unset, TREK looks in `/usr/lib/postgresql/18` to `14` (`bin`), newest first, then `/usr/local/bin` and `/usr/bin`. Unused on SQLite. See [Database: Postgres](Database-Postgres#where-the-client-tools-are-found). | unset |
+| `TREK_DB_PG_BIN_DIR`         | Directory holding `pg_dump`, `pg_restore` and `psql`, which back up and restore a PostgreSQL database. Unset, TREK looks in `/usr/lib/postgresql/19` to `14` (`bin`), newest first, then `/usr/local/bin` and `/usr/bin`. Unused on SQLite. See [Database: Postgres](Database-Postgres#where-the-client-tools-are-found). | unset |
 | `TREK_DB_FILE`               | Explicit path of the SQLite database file. Unset, TREK uses `travel.db` in the data directory. Not used with `TREK_DB_URL`. | unset |
 | `TREK_DB_JOURNAL_MODE`       | SQLite [journal mode](https://sqlite.org/pragma.html#pragma_journal_mode): `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `WAL` or `OFF`. Set `DELETE` when the data directory lives on network storage — see below. Values SQLite doesn't know log a warning and fall back. | `WAL`                   |
 | `TREK_DB_PRE_MIGRATE_SNAPSHOT` | Copy the database to `pre-migrate-<schema>-<time>.db` next to it before a startup applies pending migrations, so the previous image can be started on that copy again. On PostgreSQL the copy is a `pg_dump` file, `pre-migrate-<schema>-<time>.pgdump`, and needs the client tools (see `TREK_DB_PG_BIN_DIR`). If the copy cannot be written the startup refuses rather than migrate without one. Set `false` only to get past that when you cannot free space and have a backup of your own. See [Updating](Updating#database-migrations). | `true` |
@@ -553,6 +563,7 @@ next key rotation or admin reset would quietly switch the file back to WAL.
 | `OVERPASS_TIMEOUT_MS`     | Per-endpoint timeout (in milliseconds) for Overpass POI requests. Endpoints race in parallel and one that hasn't answered within this window is abandoned so a faster mirror can win. The query itself gives Overpass 20 seconds of work, so a lower value hangs up on answers that were still coming; that is why the default rose from `12000` in 4.3.0. Drop any lower value you set by hand, and raise it only for a slow self-hosted Overpass instance. The Tours search along a tour does not read it: it gives Overpass 10 seconds of work and waits 12, because someone is waiting for the list. Invalid values abort startup. | `25000` |
 | `LLM_TIMEOUT_MS`          | How long (in milliseconds) one AI-parsing call may take before it is abandoned. One ceiling for every provider, applied to the abort signal and to the underlying HTTP client alike. The default is generous so heavier parsing work fits without a code change; lower it if you use a cloud provider and would rather fail fast. Invalid values abort startup. | `900000` (15 min) |
 | `LLM_MAX_OUTPUT_TOKENS`   | The longest answer (in tokens) one AI-parsing call may ask the model for, sent to every provider. A document with many bookings needs a long answer; when the model hits the cap the import says so and names this variable. Raise it for such documents, but keep prompt plus cap inside the context your model has, or the server refuses the request. Unset keeps each provider's own cap. A whole number from 256 to 1000000, anything else aborts startup. | `4096` (OpenAI-compatible), `8192` (Anthropic) |
+| `OPENROUTER_PROVIDER` | Optional upstream provider slug for OpenRouter assistant chat and booking extraction. Leave unset to keep OpenRouter's routing and fallbacks. | unset |
 | `GOOGLE_LIST_DATA_BASE`   | HTTP(S) base URL of a list-data service. A pasted URL starting with this base is fetched and parsed directly; the URL's origin must also match the base so a lookalike host cannot bypass the URL guard. A failed direct import reports an error without falling back to Google. Unset or a nonmatching URL uses the original Google flow. | Unset |
 
 > **Routing is mostly not set here.** With the TREK services, their Valhalla calculates every route TREK draws and OSRM takes over a day it cannot answer; `TREK_VALHALLA_URL` only points at another copy of it. Engines of your own are set by an admin under **Admin → User Defaults** as **Routing service**, **Own routing engine** and **Own Valhalla instance**, and they take effect after a restart. `OVERPASS_URL` and `OVERPASS_TIMEOUT_MS` above also apply to the road trip's search along the route.

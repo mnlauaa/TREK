@@ -16,6 +16,7 @@ import { PermissionsService } from '../permissions/permissions.service';
 import { validatePassword } from '../common/passwordPolicy';
 import { encryptMfaSecret, decryptMfaSecret } from '../common/crypto/mfaCrypto';
 import { decrypt_api_key } from '../common/crypto/apiKeyCrypto';
+import { withAdminNtfyTokenBound } from '../common/ntfy-server';
 import { resolveApiKey } from '../settings/instance-api-keys';
 import { InjectRepository } from '@mikro-orm/nestjs';
 import { AppSettings } from '../../db/entities/AppSettings.entity';
@@ -52,7 +53,7 @@ import { UserIdentityTakenError, type UserRow } from '../../db/repositories/User
 import { DEMO_EMAIL_PRIMARY, DEMO_PASS, isDemoEmail } from '../common/demo';
 import { avatarUrl } from '../common/avatarUrl';
 import { TripMembershipService } from '../trip-membership/trip-membership.service';
-import { WebauthnConfigService } from './webauthn-config.service';
+import { WebauthnConfigService } from '../auth-core/webauthn-config.service';
 import { resetThrottledPerEmail } from './password-reset-throttle';
 import { setAuthCookie, clearAuthCookie } from '../common/cookie';
 import { MailerService } from '../notifications/mailer/mailer.service';
@@ -70,6 +71,7 @@ import {
   parseBackupCodeHashes,
   stripUserForClient,
   appSettingsAudit,
+  publicFeatureFlags,
 } from './auth.helpers';
 import {
   ADMIN_FORM_SETTING_KEYS,
@@ -275,24 +277,12 @@ export class AuthService {
   // App config (public)
   // -------------------------------------------------------------------------
 
-  /**
-   * Whether a passkey ceremony can actually complete on this deployment. With
-   * nothing configured at all, getAppUrl() invents `http://localhost:{PORT}` and
-   * the resolver returns a localhost RP for it: a phantom config that every real
-   * browser is turned away from at the options step (#2147), so advertising it
-   * as configured only produces a button whose every click 400s. A localhost RP
-   * the operator pointed here themselves (APP_URL, ALLOWED_ORIGINS or the
-   * webauthn settings) is a real single-machine install and still counts.
-   */
-  private async passkeyConfigured(): Promise<boolean> {
-    const cfg = await this.webauthn.resolve();
-    if (!cfg) return false;
-    if (cfg.rpID !== 'localhost' || cfg.explicitOrigins) return true;
-    const env = readEnv();
-    const declaredRpId = (
-      env.webauthn.rpId || (await readAppSetting(this.appSettings, 'webauthn_rp_id'))
-    )?.trim();
-    return !!(declaredRpId || env.app.appUrl || env.http.allowedOriginsRaw);
+  /** Under require_mfa (or `mfa`, from the admin switch), an account without TOTP whose passkey can sign in has only
+   *  that passkey as second factor, so a password or mailed link is one factor (SecondFactorService's rule too). */
+  private async passkeyIsTheOnlySecondFactor(user: { id: number; mfa_enabled?: number | null }, mfa?: true, login?: boolean) {
+    if (user.mfa_enabled === 1) return false;
+    if (!(mfa ?? (await readAppSetting(this.appSettings, 'require_mfa')) === 'true')) return false;
+    return (await this.webauthn.signInAvailable(login)) && this.webauthnCredentials.hasAny(user.id);
   }
 
   async getAppConfig(authenticatedUser: User | undefined | null) {
@@ -321,23 +311,12 @@ export class AuthService {
     const placesProvider = isPlacesProviderChoice(placesProviderRow) ? placesProviderRow : 'auto';
     const oidcDisplayName = readEnv().oidc.displayName || settings.get('oidc_display_name') || null;
     const oidcConfigured = isOidcConfiguredIn(settings);
-    const requireMfaValue = settings.get('require_mfa');
     const notifChannel = settings.get('notification_channel') || 'none';
-    const tripReminderSetting = settings.get('notify_trip_reminder');
     const hasSmtpHost = !!(readEnv().smtp.host || settings.get('smtp_host'));
     const notifChannelsRaw = settings.get('notification_channels') || notifChannel;
     const activeChannels = notifChannelsRaw === 'none' ? [] : notifChannelsRaw.split(',').map((c: string) => c.trim()).filter(Boolean);
     const hasWebhookEnabled = activeChannels.includes('webhook');
     const hasPushEnabled = activeChannels.includes(WEB_PUSH_CHANNEL_ID);
-    const tripRemindersEnabled = tripReminderSetting !== 'false';
-    const placesPhotosEnabled = settings.get('places_photos_enabled') !== 'false';
-    const placesAutocompleteEnabled = settings.get('places_autocomplete_enabled') !== 'false';
-    const placesDetailsEnabled = settings.get('places_details_enabled') !== 'false';
-    const placesEnrichEnabled = settings.get('places_enrich_enabled') !== 'false';
-    // Fail-closed, and deliberately on this unauthenticated endpoint: whether an
-    // instance records what its users search for is something a visitor is
-    // entitled to know before logging in, not a detail to keep behind the door.
-    const placeShadowEnabled = settings.get('place_shadow_enabled') === 'true';
     const setupComplete = userCount > 0 && (await this.usersRepo.findAdminNeedingPasswordChange()) === null;
 
     return {
@@ -355,7 +334,7 @@ export class AuthService {
       // are true. `passkey_configured` stays a pure boolean — it never leaks the
       // resolved RP ID / origin / APP_URL on this unauthenticated endpoint.
       passkey_login: toggles.passkey_login,
-      passkey_configured: await this.passkeyConfigured(),
+      passkey_configured: await this.webauthn.canCompleteCeremony(),
       env_override_oidc_only: readEnv().oidc.only,
       has_users: userCount > 0,
       setup_complete: setupComplete,
@@ -366,7 +345,7 @@ export class AuthService {
       places_provider: placesProvider,
       oidc_configured: oidcConfigured,
       oidc_display_name: oidcConfigured ? (oidcDisplayName || 'SSO') : undefined,
-      require_mfa: requireMfaValue === 'true',
+      require_mfa: settings.get('require_mfa') === 'true',
       // The canonical live-read: same query + DEFAULT_ALLOWED_EXTENSIONS
       // fallback the upload filters use, so the client's picker and the
       // server's acceptance can never drift (the historical inline copy here
@@ -374,6 +353,8 @@ export class AuthService {
       allowed_file_types: await this.allowedFileTypes.get(),
       // FILE_UPLOAD_LIMIT_MB, so the pickers refuse a file before the upload starts (#1364).
       max_upload_mb: readEnv().files.uploadLimitMb,
+      // The operator's own map hosts, which the CSP lets a GL map fetch from (MAP_EXTRA_CONNECT_HOSTS).
+      map_extra_connect_hosts: readEnv().maps.extraConnectHosts,
       // Whether the configuration belongs to whoever operates this install
       // rather than to its admin. The client uses it to stop offering settings
       // the server would refuse anyway — it is an honesty flag for the UI, never
@@ -386,12 +367,8 @@ export class AuthService {
       notification_channel: notifChannel,
       notification_channels: activeChannels,
       available_channels: { email: hasSmtpHost, webhook: hasWebhookEnabled, push: hasPushEnabled, inapp: true },
-      trip_reminders_enabled: tripRemindersEnabled,
-      places_photos_enabled: placesPhotosEnabled,
-      places_autocomplete_enabled: placesAutocompleteEnabled,
-      places_details_enabled: placesDetailsEnabled,
-      places_enrich_enabled: placesEnrichEnabled,
-      place_shadow_enabled: placeShadowEnabled,
+      trip_reminders_enabled: settings.get('notify_trip_reminder') !== 'false',
+      ...publicFeatureFlags(settings),
       permissions: authenticatedUser ? (await this.permissions.getAllPermissions()) : undefined,
       // Case-sensitive on purpose (legacy parity).
       dev_mode: readEnv().app.nodeEnv === 'development',
@@ -439,11 +416,11 @@ export class AuthService {
       if (validInvite.expires_at && new Date(validInvite.expires_at) < new Date()) throw new DomainError(410, 'Invite link has expired');
     }
 
-    if (userCount > 0 && !validInvite) {
-      const toggles = await this.resolveAuthToggles();
-      if (!toggles.password_registration) {
-        throw new DomainError(403, 'Password registration is disabled. Contact your administrator.');
-      }
+    const toggles = await this.resolveAuthToggles();
+    // Setup and invitations still use the password sign-in policy.
+    const canUseClosedRegistration = toggles.password_login && (userCount === 0 || validInvite !== null);
+    if (!toggles.password_registration && !canUseClosedRegistration) {
+      throw new DomainError(403, 'Password registration is disabled. Contact your administrator.');
     }
 
     if (!username || !email || !password) {
@@ -510,6 +487,7 @@ export class AuthService {
   async loginUser(rawBody: unknown, client?: SessionClient): Promise<{
     error?: string;
     status?: number;
+    refusal?: DomainError;
     token?: string;
     user?: Record<string, unknown>;
     mfa_required?: boolean;
@@ -558,6 +536,12 @@ export class AuthService {
       };
     }
 
+    if (await this.passkeyIsTheOnlySecondFactor(user)) { // such an account signs in with its passkey
+      return {
+        refusal: new DomainError(403, 'Two-factor authentication is required. Sign in with your passkey.'),
+        auditUserId: Number(user.id), auditAction: 'user.login_failed', auditDetails: { email, reason: 'passkey_required' },
+      };
+    }
     if (user.mfa_enabled === 1) {
       const pv = user.password_version ?? 0;
       const mfa_token = jwt.sign(
@@ -716,22 +700,20 @@ export class AuthService {
     const role = await this.usersRepo.getRole(userId);
     if (role !== 'admin') throw new DomainError(403, 'Admin access required');
 
+    // A managed install skips the keys its operator holds (SMTP, the OIDC toggles, the WebAuthn pair) and saves the
+    // rest; reported, never thrown, since the settings tab sends the whole form in one request.
+    const blocked = [...splitManagedKeys(body, readEnv().managed.enabled).blocked, ...envLockedKeys(body)];
     const { require_mfa } = body;
     if (require_mfa === true || require_mfa === 'true') {
       const adminMfa = await this.usersRepo.getMfaEnabled(userId);
-      // A user-verified passkey satisfies the MFA policy, so an admin who secured
-      // their own account with a passkey may enable it too (not only TOTP).
-      const adminHasPasskey = await this.webauthnCredentials.hasAny(userId);
-      if (!(adminMfa?.mfa_enabled === 1) && !adminHasPasskey) {
+      // A passkey that can sign in counts too, with passkey sign-in as this save leaves it.
+      const saved = body.passkey_login !== undefined && !blocked.includes('passkey_login');
+      const login = saved ? String(body.passkey_login) === 'true' : undefined;
+      if (!(adminMfa?.mfa_enabled === 1) && !(await this.passkeyIsTheOnlySecondFactor({ id: userId }, true, login))) {
         throw new DomainError(400, 'Secure your own account with two-factor authentication or a passkey before requiring it for all users.');
       }
     }
 
-    // SMTP, the OIDC toggles and the WebAuthn pair share this handler with keys
-    // the admin does own, so a managed install skips those names and keeps the
-    // rest of the save working. Reported, never thrown: the settings tab sends
-    // the whole form in one request.
-    const blocked = [...splitManagedKeys(body, readEnv().managed.enabled).blocked, ...envLockedKeys(body)];
     const mailImportBefore = await readAppSetting(this.appSettings, 'mail_ingest_enabled');
 
     await this.uow.transactional(async () => { // the whole form lands, or none of it
@@ -745,13 +727,12 @@ export class AuthService {
           throw new DomainError(400, 'Cannot disable all login methods. At least one must remain enabled.');
         }
       }
+      const writes = withAdminNtfyTokenBound(body, await readAppSetting(this.appSettings, 'admin_ntfy_server'));
       for (const key of ADMIN_FORM_SETTING_KEYS) {
         if (blocked.includes(key)) continue;
-        if (body[key] !== undefined) {
-          let val = String(body[key]);
-          if (key === 'require_mfa') {
-            val = body[key] === true || val === 'true' ? 'true' : 'false';
-          }
+        if (writes[key] !== undefined) {
+          let val = String(writes[key]);
+          if (key === 'require_mfa') val = writes[key] === true || val === 'true' ? 'true' : 'false';
           // An unknown provider name is dropped, not stored: the maps service
           // degrades an unrecognised row to 'auto', so writing one would show the
           // admin a saved setting that quietly does nothing.
@@ -1041,6 +1022,11 @@ export class AuthService {
         backupCodeConsumedIndex = backupCodeIndex(supplied, user.mfa_backup_codes);
         if (backupCodeConsumedIndex === -1) throw new DomainError(401, 'Invalid MFA code');
       }
+    }
+
+    // The link proves the mailbox only; checked before any write, so it stays usable.
+    if (await this.passkeyIsTheOnlySecondFactor(user)) {
+      throw new DomainError(403, 'Email recovery is unavailable for this account. Contact your administrator.');
     }
 
     const newHash = bcrypt.hashSync(new_password, BCRYPT_COST);

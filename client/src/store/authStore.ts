@@ -6,7 +6,7 @@ import type { User } from '../types'
 import { getApiErrorMessage } from '../types'
 import { tripSyncManager } from '../sync/tripSyncManager'
 import { reopenForUser, deleteCurrentUserDb } from '../db/offlineDb'
-import { setAuthed } from '../sync/authGate'
+import { setAuthed, setSessionAccount } from '../sync/authGate'
 import { isEffectivelyOffline, setForcedOffline } from '../sync/networkMode'
 import { mutationQueue } from '../sync/mutationQueue'
 import { registerSyncTriggers, unregisterSyncTriggers } from '../sync/syncTriggers'
@@ -23,6 +23,7 @@ import { browserTimeZone } from '../utils/localDate'
 
 /** How long a logout waits for the queued changes to go out. */
 const LOGOUT_FLUSH_MS = 5000
+const LOGOUT_REQUEST_TIMEOUT_MS = 8000
 
 interface AuthResponse {
   user: User
@@ -64,6 +65,9 @@ interface AuthState {
    *  into one "has a search key": which of the two is missing decides what the
    *  admin has to go and do. */
   hasAmapKey: boolean
+  /** The operator's own map hosts (MAP_EXTRA_CONNECT_HOSTS), which the CSP lets a
+   *  GL map fetch from beside the shipped ones; empty until app-config answers. */
+  mapExtraConnectHosts: string[]
   /** The admin's places provider choice, as app-config normalises it: 'auto',
    *  'google', 'amap' or 'openstreetmap'. Read with hasMapsKey to tell whether
    *  a search can reach Google at all (utils/placeSource googleHoldsSlot). */
@@ -72,6 +76,8 @@ interface AuthState {
   /** Server policy: all users must enable MFA */
   appRequireMfa: boolean
   tripRemindersEnabled: boolean
+  /** The admin's switch for the Atlas ranking and traveller profiles. */
+  atlasCompareEnabled: boolean
   placesPhotosEnabled: boolean
   placesAutocompleteEnabled: boolean
   placesDetailsEnabled: boolean
@@ -99,10 +105,12 @@ interface AuthState {
   setAppVersion: (val: string) => void
   setHasMapsKey: (val: boolean) => void
   setHasAmapKey: (val: boolean) => void
+  setMapExtraConnectHosts: (hosts: string[]) => void
   setPlacesProvider: (val: string) => void
   setServerTimezone: (tz: string) => void
   setAppRequireMfa: (val: boolean) => void
   setTripRemindersEnabled: (val: boolean) => void
+  setAtlasCompareEnabled: (val: boolean) => void
   setPlacesPhotosEnabled: (val: boolean) => void
   setPlacesAutocompleteEnabled: (val: boolean) => void
   setPlacesDetailsEnabled: (val: boolean) => void
@@ -114,6 +122,7 @@ interface AuthState {
 
 // Sequence counter to prevent stale loadUser responses from overwriting fresh auth state
 let authSequence = 0
+let logoutInFlight: Promise<void> | null = null
 
 /**
  * Mark the session authenticated and point the offline DB at this user's scoped
@@ -137,6 +146,95 @@ async function onAuthSuccess(userId: number): Promise<void> {
   void resyncPushSubscription()
 }
 
+async function finishLogout(set: (state: Partial<AuthState>) => void): Promise<void> {
+  // 0. Send what is still queued while the session can. Step 6 deletes this
+  // user's offline database, and an edit made offline and not yet sent would
+  // go with it. Bounded, so a slow server never holds the logout.
+  if (!isEffectivelyOffline()) {
+    try {
+      await Promise.race([
+        mutationQueue.flush(),
+        new Promise(resolve => setTimeout(resolve, LOGOUT_FLUSH_MS)),
+      ])
+    } catch {
+      // A failed final flush cannot keep a user signed in.
+    }
+  }
+  // 1. Gate first so any in-flight flush/syncAll bails before we wipe the DB.
+  authSequence++
+  setAuthed(false)
+  // Flagged in the same update that drops the session: clearing isAuthenticated
+  // re-renders ProtectedRoute for whatever page is still on screen, and without
+  // this it would stamp a ?redirect= back to it — which then beats the user's
+  // startup destination on the next login.
+  set({ isAuthenticated: false, loggingOut: true })
+  // The same fact, in the one place that survives ProtectedRoute's stateless
+  // <Navigate replace> and a full document load — without it an OIDC-only
+  // install silently signs the user straight back in (#2123). Set here rather
+  // than at the call sites so all seven are covered at once.
+  markSignedOut()
+  // 2. Stop background sync triggers (30s interval, WS pre-reconnect hook, listeners).
+  unregisterSyncTriggers()
+  // 3. Tear down the live connection.
+  disconnect()
+  useSystemNoticeStore.getState().reset()
+  useMailIngestStore.getState().reset()
+  // Drop the per-device appearance snapshot so the next user on a shared
+  // browser doesn't get a pre-paint flash of this user's theme.
+  clearAppearanceSnapshot()
+  // Same reason for the brokered plugin session state: it is keyed by user id,
+  // but sessionStorage outlives a logout within the tab.
+  clearAllPluginSessions()
+  // And the startup-destination mirror, or the next account on this browser
+  // gets bounced into a trip it may not even be able to see.
+  forgetStartDestination()
+  // Likewise the language mirror: the login page only overrides it when the
+  // browser language is one TREK ships, so otherwise the next user here stays
+  // in the previous account's language, launch after launch.
+  forgetServerLanguage()
+  forgetResumeRoute()
+  // And work-offline, for the same reason with sharper teeth: the switch lives
+  // in localStorage, step 6 below deletes the offline database it reads from,
+  // and the next account would come up believing it is offline over a working
+  // connection, with nothing cached to answer from.
+  setForcedOffline(false)
+  // Forget this device's push subscription, on the server and in the browser,
+  // or the next account on a shared device keeps receiving this one's
+  // notifications. It has to happen here: the DELETE needs the session cookie
+  // that step 4 clears. Best effort and bounded, so logout never hangs on it.
+  await forgetPushDeviceOnLogout()
+  // 4. Tell server to clear the httpOnly cookie (best-effort).
+  const request = new AbortController()
+  const deadline = setTimeout(() => request.abort(), LOGOUT_REQUEST_TIMEOUT_MS)
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      signal: request.signal,
+    })
+  } catch {
+    // Local sign-out still completes when the server cannot be reached.
+  } finally {
+    clearTimeout(deadline)
+  }
+  // 5. Clear service worker caches containing sensitive data.
+  if ('caches' in window) {
+    await Promise.allSettled([
+      caches.delete('api-data'),
+      caches.delete('user-uploads'),
+    ])
+  }
+  // 6. Delete this user's scoped IndexedDB and return to the anonymous DB.
+  await deleteCurrentUserDb().catch(console.error)
+  // 7. Finish clearing auth state.
+  set({
+    user: null,
+    isAuthenticated: false,
+    authCheckFailed: false,
+    error: null,
+  })
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
   (set, get) => ({
@@ -153,10 +251,12 @@ export const useAuthStore = create<AuthState>()(
   appVersion: '',
   hasMapsKey: false,
   hasAmapKey: false,
+  mapExtraConnectHosts: [],
   placesProvider: 'auto',
   serverTimezone: browserTimeZone() ?? '',
   appRequireMfa: false,
   tripRemindersEnabled: false,
+  atlasCompareEnabled: true,
   placesPhotosEnabled: true,
   placesAutocompleteEnabled: true,
   placesDetailsEnabled: true,
@@ -166,6 +266,7 @@ export const useAuthStore = create<AuthState>()(
   placeShadowEnabled: false,
 
   login: async (email: string, password: string, rememberMe?: boolean) => {
+    if (logoutInFlight !== null) await logoutInFlight
     authSequence++
     set({ isLoading: true, error: null })
     try {
@@ -196,6 +297,7 @@ export const useAuthStore = create<AuthState>()(
   },
 
   completeMfaLogin: async (mfaToken: string, code: string, rememberMe?: boolean) => {
+    if (logoutInFlight !== null) await logoutInFlight
     authSequence++
     set({ isLoading: true, error: null })
     try {
@@ -222,6 +324,7 @@ export const useAuthStore = create<AuthState>()(
   },
 
   register: async (username: string, email: string, password: string, invite_token?: string) => {
+    if (logoutInFlight !== null) await logoutInFlight
     authSequence++
     set({ isLoading: true, error: null })
     try {
@@ -245,83 +348,15 @@ export const useAuthStore = create<AuthState>()(
     }
   },
 
-  logout: async () => {
-    // 0. Send what is still queued while the session can. Step 6 deletes this
-    // user's offline database, and an edit made offline and not yet sent would
-    // go with it. Bounded, so a slow server never holds the logout.
-    if (!isEffectivelyOffline()) {
-      try {
-        await Promise.race([
-          mutationQueue.flush(),
-          new Promise(resolve => setTimeout(resolve, LOGOUT_FLUSH_MS)),
-        ])
-      } catch {
-        // A failed final flush cannot keep a user signed in.
-      }
-    }
-    // 1. Gate first so any in-flight flush/syncAll bails before we wipe the DB.
-    setAuthed(false)
-    // Flagged in the same update that drops the session: clearing isAuthenticated
-    // re-renders ProtectedRoute for whatever page is still on screen, and without
-    // this it would stamp a ?redirect= back to it — which then beats the user's
-    // startup destination on the next login.
-    set({ isAuthenticated: false, loggingOut: true })
-    // The same fact, in the one place that survives ProtectedRoute's stateless
-    // <Navigate replace> and a full document load — without it an OIDC-only
-    // install silently signs the user straight back in (#2123). Set here rather
-    // than at the call sites so all seven are covered at once.
-    markSignedOut()
-    // 2. Stop background sync triggers (30s interval, WS pre-reconnect hook, listeners).
-    unregisterSyncTriggers()
-    // 3. Tear down the live connection.
-    disconnect()
-    useSystemNoticeStore.getState().reset()
-    useMailIngestStore.getState().reset()
-    // Drop the per-device appearance snapshot so the next user on a shared
-    // browser doesn't get a pre-paint flash of this user's theme.
-    clearAppearanceSnapshot()
-    // Same reason for the brokered plugin session state: it is keyed by user id,
-    // but sessionStorage outlives a logout within the tab.
-    clearAllPluginSessions()
-    // And the startup-destination mirror, or the next account on this browser
-    // gets bounced into a trip it may not even be able to see.
-    forgetStartDestination()
-    // Likewise the language mirror: the login page only overrides it when the
-    // browser language is one TREK ships, so otherwise the next user here stays
-    // in the previous account's language, launch after launch.
-    forgetServerLanguage()
-    forgetResumeRoute()
-    // And work-offline, for the same reason with sharper teeth: the switch lives
-    // in localStorage, step 6 below deletes the offline database it reads from,
-    // and the next account would come up believing it is offline over a working
-    // connection, with nothing cached to answer from.
-    setForcedOffline(false)
-    await forgetPushDeviceOnLogout()
-    // 4. Tell server to clear the httpOnly cookie (best-effort).
-    try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
-    } catch {
-      // Local sign-out still completes when the server cannot be reached.
-    }
-    // 5. Clear service worker caches containing sensitive data.
-    if ('caches' in window) {
-      await Promise.allSettled([
-        caches.delete('api-data'),
-        caches.delete('user-uploads'),
-      ])
-    }
-    // 6. Delete this user's scoped IndexedDB and return to the anonymous DB.
-    await deleteCurrentUserDb().catch(console.error)
-    // 7. Finish clearing auth state.
-    set({
-      user: null,
-      isAuthenticated: false,
-      authCheckFailed: false,
-      error: null,
-    })
+  logout: () => {
+    logoutInFlight ??= Promise.resolve()
+      .then(() => finishLogout(set))
+      .finally(() => { logoutInFlight = null })
+    return logoutInFlight
   },
 
   loadUser: async (opts?: { silent?: boolean }) => {
+    if (logoutInFlight !== null) await logoutInFlight
     const seq = authSequence
     const silent = !!opts?.silent
     if (!silent) set({ isLoading: true })
@@ -344,6 +379,7 @@ export const useAuthStore = create<AuthState>()(
         : undefined
       if (status === 401) {
         // Invalid/expired token — clear auth so the guard redirects to login.
+        setAuthed(false)
         set({
           user: null,
           isAuthenticated: false,
@@ -445,10 +481,12 @@ export const useAuthStore = create<AuthState>()(
   setAppVersion: (val: string) => set({ appVersion: val }),
   setHasMapsKey: (val: boolean) => set({ hasMapsKey: val }),
   setHasAmapKey: (val: boolean) => set({ hasAmapKey: val }),
+  setMapExtraConnectHosts: (hosts: string[]) => set({ mapExtraConnectHosts: hosts }),
   setPlacesProvider: (val: string) => set({ placesProvider: val }),
   setServerTimezone: (tz: string) => set({ serverTimezone: tz }),
   setAppRequireMfa: (val: boolean) => set({ appRequireMfa: val }),
   setTripRemindersEnabled: (val: boolean) => set({ tripRemindersEnabled: val }),
+  setAtlasCompareEnabled: (val: boolean) => set({ atlasCompareEnabled: val }),
   setPlacesPhotosEnabled: (val: boolean) => set({ placesPhotosEnabled: val }),
   setPlacesAutocompleteEnabled: (val: boolean) => set({ placesAutocompleteEnabled: val }),
   setPlacesDetailsEnabled: (val: boolean) => set({ placesDetailsEnabled: val }),
@@ -457,6 +495,7 @@ export const useAuthStore = create<AuthState>()(
   setPlaceShadowEnabled: (val: boolean) => set({ placeShadowEnabled: val }),
 
   demoLogin: async () => {
+    if (logoutInFlight !== null) await logoutInFlight
     authSequence++
     set({ isLoading: true, error: null })
     try {
@@ -500,3 +539,10 @@ export const useAuthStore = create<AuthState>()(
     }),
   }
 ))
+
+function sessionAccount(state: AuthState): number | null {
+  return state.isAuthenticated ? state.user?.id ?? null : null
+}
+
+setSessionAccount(sessionAccount(useAuthStore.getState()))
+useAuthStore.subscribe((state) => setSessionAccount(sessionAccount(state)))

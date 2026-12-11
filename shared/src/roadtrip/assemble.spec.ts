@@ -118,11 +118,16 @@ describe('assembleRoadtrip connected days', () => {
     ],
   });
 
-  function assembleTwoDays(connectDays: boolean) {
-    const first = [stop({ ownerIndex: 0 }), stop({ ownerIndex: 1 }), stop({ ownerIndex: 2 })];
+  function assembleTwoDays(
+    connectDays: boolean,
+    opensSecond: Partial<RoadtripStop> = {},
+    closesFirst: Partial<RoadtripStop> = {},
+    closesSecond: Partial<RoadtripStop> = {},
+  ) {
+    const first = [stop({ ownerIndex: 0 }), stop({ ownerIndex: 1, ...closesFirst }), stop({ ownerIndex: 2 })];
     const second = [
-      stop({ ownerDayId: 2, ownerIndex: 0, assignmentId: 300, placeId: 400, lat: 60 }),
-      stop({ ownerDayId: 2, ownerIndex: 1, assignmentId: 301, placeId: 401, lat: 61 }),
+      stop({ ownerDayId: 2, ownerIndex: 0, assignmentId: 300, placeId: 400, lat: 60, ...opensSecond }),
+      stop({ ownerDayId: 2, ownerIndex: 1, assignmentId: 301, placeId: 401, lat: 61, ...closesSecond }),
     ];
     const allLegs: Record<string, RoutedLeg> = {};
     for (const run of [first, second, [first[2]!, second[0]!]]) {
@@ -199,6 +204,105 @@ describe('assembleRoadtrip connected days', () => {
 
     expect(routes.days[1]!.arrivingFrom).toBeUndefined();
     expect(routes.days[1]!.geometry[0]).toEqual([60, 10]);
+  });
+
+  it('ROADTRIP-ASSEMBLE-028: the drive back to a hire car’s desk is drawn without one continuous drive', () => {
+    // A car taken out in the morning and handed back after midnight: the desk opens the
+    // day it goes back on, and the road to it is the booking's own rather than the gap a
+    // day-at-a-time routing leaves. Drawn only for a connected trip, the day it set out
+    // on was drawn and nothing led from there to the desk, which reads as a drive that
+    // stops halfway.
+    const routes = assembleTwoDays(
+      false,
+      { carrier: { reservationId: 42, type: 'car', role: 'return', title: 'Sixt Hamburg', code: null, at: '02:00' } },
+      { carrier: { reservationId: 42, type: 'car', role: 'pickup', title: 'Sixt Hamburg', code: null, at: '06:00' } },
+    );
+
+    expect(routes.days[1]!.arrivingFrom).toEqual(expect.objectContaining({ ownerDayId: 1, ownerIndex: 2 }));
+    expect(routes.days[1]!.geometry[0]).toEqual([52, 10]);
+    // Still the road leading into the day it arrives on, the way a connected one is.
+    expect(routes.lineDays).toEqual([1, 1, 2, 2]);
+    expect(routes.lineJoins).toEqual([false, false, true, false]);
+  });
+
+  it('joins a rental return from a day without a rental terminal, while leaving other days separate', () => {
+    const rental = { reservationId: 42, type: 'car', title: 'Hire car', code: null, at: null };
+    const plan: PlanDay[] = [1, 2, 3, 4].map((dayId) => ({
+      dayId,
+      dayNumber: dayId,
+      date: `2026-06-0${dayId}`,
+      title: null,
+      stops: [0, 1].map((ownerIndex) =>
+        stop({
+          assignmentId: dayId * 10 + ownerIndex,
+          placeId: dayId * 10 + ownerIndex,
+          ownerDayId: dayId,
+          ownerIndex,
+          lat: 50 + dayId * 2 + ownerIndex,
+        }),
+      ),
+    }));
+    plan[0]!.stops[0]!.carrier = { ...rental, role: 'pickup' };
+    plan[2]!.stops[1]!.carrier = { ...rental, role: 'return' };
+    const orderedStops = plan.flatMap((day) => day.stops);
+    const allLegs = Object.fromEntries(
+      orderedStops.slice(0, -1).map((from, index) => {
+        const to = orderedStops[index + 1]!;
+        return [legKey(from, to), lineFrom(from, to)];
+      }),
+    );
+
+    const routes = assembleRoadtrip({
+      plan,
+      quietDays: [],
+      window: null,
+      distanceUnit: 'metric',
+      allLegs,
+      snapByDay: {},
+      missedByDay: {},
+      loading: false,
+      limits: { rangeKm: null, legMinutes: null, dayMinutes: null },
+      vehicleKind: null,
+      connectDays: false,
+      boundaries: [],
+      labels: { start: 'start', end: 'end' },
+    });
+
+    expect(routes.days.map((day) => day.arrivingFrom?.ownerDayId)).toEqual([undefined, undefined, 2, undefined]);
+    expect(routes.days.map((day) => day.distance)).toEqual([100_000, 100_000, 200_000, 100_000]);
+  });
+
+  it('ROADTRIP-ASSEMBLE-029: a return never joins an unrelated day when days are separate', () => {
+    const desk: NonNullable<RoadtripStop['carrier']> = {
+      reservationId: 42,
+      type: 'car',
+      role: 'return',
+      title: 'Sixt Hamburg',
+      code: null,
+      at: '02:00',
+    };
+    const unrelated = assembleTwoDays(
+      false,
+      { carrier: desk },
+      {
+        carrier: { ...desk, reservationId: 43, role: 'pickup', at: '06:00' },
+      },
+    );
+    expect(unrelated.days[1]!.arrivingFrom).toBeUndefined();
+    expect(unrelated.lineJoins).not.toContain(true);
+  });
+
+  it('ROADTRIP-ASSEMBLE-030: a planned destination can come before the same hire car’s return', () => {
+    const desk = { reservationId: 42, type: 'car', title: 'Hire car', code: null, at: null };
+    const routes = assembleTwoDays(
+      false,
+      { name: 'Destination' },
+      { carrier: { ...desk, role: 'pickup' } },
+      { carrier: { ...desk, role: 'return' } },
+    );
+
+    expect(routes.days[1]!.arrivingFrom).toMatchObject({ ownerDayId: 1, ownerIndex: 2 });
+    expect(routes.days[1]!.stops.map((entry) => entry.carrier?.role ?? entry.name)).toEqual(['Destination', 'return']);
   });
 
   it('ROADTRIP-ASSEMBLE-006: that drive is marked as the connection it is, in the colour of the day it arrives on (#3123)', () => {

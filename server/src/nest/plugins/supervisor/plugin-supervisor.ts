@@ -20,6 +20,14 @@ import {
   type RpcError,
   type RpcRequest,
 } from '../protocol/envelope';
+import {
+  ExportWaits,
+  grantsActAsUser,
+  InvocationGate,
+  serveCall,
+  servedInvocation,
+  waitBudget,
+} from './invocation-gate';
 import type { EntityManager } from '@mikro-orm/core';
 
 import { fork, type ChildProcess } from 'node:child_process';
@@ -79,6 +87,7 @@ interface Supervised {
   subscriptions: Array<{ plugin: string; event: string }>; // other-plugin events it listens to
   pending: Map<string, Pending>; // host→child invokes awaiting a response
   invocations: Map<string, number | undefined>; // reqId -> acting user of that invoke (undefined = no user, e.g. a job)
+  gate: InvocationGate; // keeps invocations of different identities from running in the child at once
   rpcLimiter: RpcRateLimiter; // caps this plugin's ctx.* call rate + concurrency (host-loop DoS guard)
   logLimiter: TokenBucket; // caps this plugin's log/stderr volume (host-loop DoS guard, separate from rpcLimiter)
   droppedLogs: number; // count of log lines dropped by logLimiter since the last one got through
@@ -130,6 +139,7 @@ function readHookFns(raw: unknown): Record<string, string[]> {
 
 export class PluginSupervisor {
   private running = new Map<string, Supervised>();
+  private readonly exportWaits = new ExportWaits(); // which plugin's export calls wait at which other plugin
   private sweep: ReturnType<typeof setInterval> | null = null;
   private readonly tuning: Required<SupervisorTuning>;
   // Best-effort redelivery buffer: core events that fire while a subscriber is
@@ -167,12 +177,17 @@ export class PluginSupervisor {
     this.tuning = { ...DEFAULTS, ...tuning };
   }
 
-  /** Spawn a plugin and resolve once it reports `loaded` (or reject on load error). */
+  /**
+   * Spawn a plugin and resolve once it reports `loaded` (or reject on load error).
+   * `userState` is false only for a plugin with no per-user settings and no plugin
+   * dependency; with no user-scoped grant either, its invocations are not serialized.
+   */
   activate(
     id: string,
     granted: ReadonlySet<string>,
     config: Record<string, unknown> = {},
     egress: string[] = [],
+    userState = true,
   ): Promise<void> {
     const existing = this.running.get(id);
     if (existing) {
@@ -205,6 +220,7 @@ export class PluginSupervisor {
       subscriptions: [],
       pending: new Map(),
       invocations: new Map(),
+      gate: new InvocationGate(userState || grantsActAsUser(granted)),
       rpcLimiter: new RpcRateLimiter(DEFAULT_RPC_LIMIT, Date.now()),
       logLimiter: new TokenBucket(DEFAULT_LOG_LIMIT.burst, DEFAULT_LOG_LIMIT.perSec, Date.now()),
       droppedLogs: 0,
@@ -478,32 +494,83 @@ export class PluginSupervisor {
    * side: any trip read the child makes while handling it is membership-checked
    * against THIS user, never against an id the plugin passes. A job carries no
    * user (undefined) and therefore cannot read user-scoped data.
+   *
+   * The child can see every invocation id it holds, so the gate lets invocations of one
+   * identity run in it at a time; another one waits (within its timeout, or for an event
+   * within its own wait budget) until those in flight have answered. An export, or one
+   * the host starts while serving a ctx call of this plugin, joins instead (see
+   * InvocationGate). An export that would wait on a plugin waiting on its `callerId` fails.
    */
   invoke(
     id: string,
     method: string,
     params: Record<string, unknown>,
-    opts: { timeoutMs?: number; actingUserId?: number } = {},
+    opts: { timeoutMs?: number; actingUserId?: number; callerId?: string } = {},
   ): Promise<unknown> {
-    const { timeoutMs = 30_000, actingUserId } = opts;
+    const { timeoutMs = 30_000, actingUserId, callerId: caller } = opts;
     const sup = this.running.get(id);
     if (!sup || sup.status !== 'active' || !sup.child) {
       return Promise.reject(new Error(`plugin ${id} is not active`));
     }
+    const nested = method === 'invoke.export';
+    const inside = sup.pending.has(servedInvocation(id) ?? '');
+    const identity = actingUserId ?? null;
+    const waitsFor = caller !== undefined && sup.gate.wouldWait(identity, nested, inside) ? caller : undefined;
+    if (waitsFor !== undefined && this.exportWaits.reaches(id, waitsFor)) {
+      return Promise.reject(
+        new Error(`plugin ${id} is waiting on plugin ${waitsFor}, so it cannot serve this call now`),
+      );
+    }
+    const waitMs = waitBudget(method);
     return new Promise((resolve, reject) => {
       const reqId = randomUUID();
-      const timer = setTimeout(() => {
-        sup.pending.delete(reqId);
-        sup.invocations.delete(reqId);
+      const unwait = waitsFor === undefined ? () => {} : this.exportWaits.add(waitsFor, id);
+      const expire = (): void => {
+        unwait();
+        if (this.endInvocation(sup, reqId)) sup.gate.leave();
+        else {
+          cancelWait();
+          if (waitMs !== undefined) this.hooks.onLog?.(id, 'warn', `${method} dropped after waiting ${waitMs} ms`);
+        }
         reject(new Error('plugin invoke timed out'));
-      }, timeoutMs);
+      };
+      let timer = setTimeout(expire, waitMs ?? timeoutMs);
       timer.unref?.();
-      sup.pending.set(reqId, { resolve, reject, timer });
-      // The child echoes this reqId as `_inv` on its trip reads; the host resolves
-      // the acting user from here, so the plugin cannot name an arbitrary user.
-      sup.invocations.set(reqId, actingUserId);
-      sup.child!.send({ k: 'req', id: reqId, method, params: { ...params, _inv: reqId } } satisfies Envelope);
+      const start = (): void => {
+        unwait();
+        if (waitMs !== undefined) {
+          // The wait had a budget of its own; the run gets its whole timeout from here.
+          clearTimeout(timer);
+          timer = setTimeout(expire, timeoutMs);
+          timer.unref?.();
+        }
+        sup.pending.set(reqId, { resolve, reject, timer });
+        // The child echoes this reqId as `_inv` on its user-scoped calls; the host
+        // resolves the acting user from here, so the plugin cannot name a user.
+        sup.invocations.set(reqId, actingUserId);
+        try {
+          if (!sup.child) throw new Error(`plugin ${id} is not active`);
+          sup.child.send({ k: 'req', id: reqId, method, params: { ...params, _inv: reqId } } satisfies Envelope);
+        } catch (e) {
+          this.endInvocation(sup, reqId);
+          clearTimeout(timer);
+          sup.gate.leave();
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
+      };
+      const drop = (reason: string): void => {
+        unwait();
+        clearTimeout(timer);
+        reject(new Error(reason));
+      };
+      const cancelWait = sup.gate.enter(identity, start, drop, nested, inside);
     });
+  }
+
+  /** Forget an invocation the child was handed; false when it was not running. */
+  private endInvocation(sup: Supervised, reqId: string): boolean {
+    sup.invocations.delete(reqId);
+    return sup.pending.delete(reqId);
   }
 
   async shutdownAll(): Promise<void> {
@@ -642,27 +709,13 @@ export class PluginSupervisor {
         // ran outside any context, threw on a cold cache, and the catch served
         // defaults — fail-open on a tightened flag (task-2-review.md C3).
         //
-        // Fail closed (task-6-fix-brief.md item 1, task-6-review-template.md
-        // Important 1 / M-B): an absent `resolveOrm` used to fall through to
-        // an UNWRAPPED dispatch — silent degrade, the exact shape D6 forbids
-        // at a choke point. It only failed closed downstream, and only
-        // because two OTHER switches happened to hold (production's
-        // `allowGlobalContext: false` and `loadPermissions` rethrowing a
-        // MikroORM `ValidationError`) — nothing here said so. Throw instead:
-        // the dispatch never runs without a context, full stop, regardless of
-        // what those other switches do. The three hand-built test doubles
-        // that dispatch through this path now pass a thunk (`sharedTestOrm`).
+        // Fail closed: without an ORM the dispatch never runs. It used to run unwrapped
+        // and only failed closed because two other switches happened to hold. The
+        // hand-built test doubles pass a thunk (`sharedTestOrm`).
         const orm = this.resolveOrm?.();
         if (!orm) {
-          // task-6-rereview.md §5 RULING: the child's `pending` map
-          // (plugin-host-entry.ts) has no timeout, so leaving this 'req'
-          // unanswered hangs the plugin's ctx.* promise forever — and
-          // handleChildMessage above downgrades the throw below to one
-          // plugin-scoped log line, never surfacing it as a host-wiring
-          // failure. Answer the child first, same shape as the rate-limiter
-          // refusal a few lines up, THEN throw for host-side visibility. The
-          // dispatch still never runs either way — this only changes whether
-          // the caller ever hears back.
+          // The child's `pending` map has no timeout, so answer it first (an unanswered
+          // 'req' hangs its ctx promise forever), then throw for host-side visibility.
           sup.child?.send({
             k: 'res',
             id: req.id,
@@ -673,10 +726,12 @@ export class PluginSupervisor {
         }
         // One unit of work per RPC, with its own correlation id and one log line;
         // a refusal travels back as `{ ok: false }`, so that is what the line reports.
+        // Served under its invocation, so what the host starts for this plugin meanwhile joins.
         const res = await traceEntry(
           'rpc',
           `${sup.id} ${req.method}`,
-          () => withRequestContext(orm, () => sup.rpcHost.dispatch(req, actingUserId)),
+          () =>
+            serveCall(sup.id, inv?._inv, () => withRequestContext(orm, () => sup.rpcHost.dispatch(req, actingUserId))),
           { refusal: (answer) => ('error' in answer ? `${answer.error.code} ${answer.error.message}` : null) },
         );
         sup.child?.send(res);
@@ -690,9 +745,9 @@ export class PluginSupervisor {
       // A response to a host→child invoke (route/job).
       const p = sup.pending.get(msg.id);
       if (!p) return;
-      sup.pending.delete(msg.id);
-      sup.invocations.delete(msg.id);
+      this.endInvocation(sup, msg.id);
       clearTimeout(p.timer);
+      sup.gate.leave();
       if (msg.ok) p.resolve(msg.result);
       else p.reject(new Error((msg as RpcError).error.message));
       return;
@@ -804,6 +859,7 @@ export class PluginSupervisor {
     }
     sup.pending.clear();
     sup.invocations.clear();
+    sup.gate.reset(reason);
   }
 
   private onExit(sup: Supervised, code: number | null, signal: string | null): void {

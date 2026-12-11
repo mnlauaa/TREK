@@ -22,6 +22,7 @@ import { markCountryVisited } from '../helpers/factories/atlas';
 import { makePlace } from '../helpers/factories/places';
 import { makeReservation, makeReservationEndpoint } from '../helpers/factories/reservations';
 import { countRows, deleteRows, findRow, upsertRow } from '../helpers/factories/rows';
+import { setAddonEnabled } from '../helpers/factories/settings';
 import { makeMcpToken } from '../helpers/factories/tokens';
 import { createTestMikroOrmModule, createTestOrm, type TestOrm } from '../helpers/test-orm';
 import { TestUnitOfWorkModule } from '../helpers/test-uow';
@@ -84,6 +85,26 @@ describe('Atlas e2e (real auth guard + real service + temp SQLite)', () => {
     expect(res.status).toBe(401);
   });
 
+  it('404 on /people and /flights while the Atlas addon is off, like their MCP twins', async () => {
+    const people = () =>
+      request(server).get(`/api/addons/atlas/people?ids=${userId}`).set('Cookie', sessionCookie(userId));
+    const flights = () => request(server).get('/api/addons/atlas/flights').set('Cookie', sessionCookie(userId));
+    expect((await people()).status).toBe(200);
+    expect((await flights()).status).toBe(200);
+    await setAddonEnabled(orm, 'atlas', false);
+    try {
+      const off = await people();
+      expect(off.status).toBe(404);
+      expect(off.body).toEqual({ error: 'Atlas addon is not enabled' });
+      expect((await flights()).status).toBe(404);
+      expect((await request(server).get('/api/addons/atlas/stats').set('Cookie', sessionCookie(userId))).status).toBe(
+        200,
+      );
+    } finally {
+      await setAddonEnabled(orm, 'atlas', true);
+    }
+  });
+
   it('200 countries/geo serves the bundled gzipped admin-0 that the client decompresses to a FeatureCollection', async () => {
     const res = await request(server).get('/api/addons/atlas/countries/geo').set('Cookie', sessionCookie(userId));
     expect(res.status).toBe(200);
@@ -116,6 +137,26 @@ describe('Atlas e2e (real auth guard + real service + temp SQLite)', () => {
       trips: [],
       stats: { totalTrips: 0, totalPlaces: 0, totalCountries: 1, totalDays: 0 },
     });
+    await deleteRows(orm, VisitedCountries, { user: userId });
+  });
+
+  it('returns mark provenance only when requested for offline use', async () => {
+    await markCountryVisited(orm, userId, 'JP');
+    await request(server)
+      .post('/api/addons/atlas/region/DE-BY/mark')
+      .set('Cookie', sessionCookie(userId))
+      .send({ name: 'Bayern', country_code: 'DE' })
+      .expect(200);
+
+    const res = await request(server).get('/api/addons/atlas/stats?offline=1').set('Cookie', sessionCookie(userId));
+    expect(res.status).toBe(200);
+    expect(res.body.countries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'JP', offline: { directMark: true, placeStatus: null } }),
+        expect.objectContaining({ code: 'DE', offline: { directMark: false, placeStatus: null } }),
+      ]),
+    );
+    await deleteRows(orm, VisitedRegions, { user: userId });
     await deleteRows(orm, VisitedCountries, { user: userId });
   });
 
@@ -398,7 +439,9 @@ describe('Atlas e2e (real auth guard + real service + temp SQLite)', () => {
       const res = await request(server).get('/api/v1/stats').set('Authorization', `Bearer ${key}`);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({
-        total_trips: 3,
+        // The booked trip has not started, so it adds neither a trip nor days (#3363).
+        total_trips: 2,
+        total_days: 22,
         total_countries: 1,
         total_places: 1,
         last_trip: { title: 'Recent', country: 'IT', countries: ['IT'] },

@@ -16,6 +16,8 @@ interface CardDay {
   title: string | null;
   /** The places on the day, in the day's order. */
   placeIds: number[];
+  /** The positions in `placeIds` left out of the route under Days: the drive passes them by. */
+  routeExcluded?: number[];
 }
 
 export interface CardPlace {
@@ -81,6 +83,7 @@ export interface TripCard {
   packing: Map<number, CardPackingItem>;
   members: Map<number, CardMember>;
   reservations: Map<number, CardBooking>;
+  categories?: readonly CardCategory[];
   focus: AssistantFocus | null;
   /** What the user named with `@` in the message, as sent; checked against the card when it is rendered. */
   mentions: readonly AssistantMention[];
@@ -182,10 +185,12 @@ export function buildTripCard(
     const id = num(day.id);
     if (id === null) continue;
     const placeIds: number[] = [];
+    const routeExcluded: number[] = [];
     for (const assignment of rowsOf(day.assignments)) {
       const assignmentId = num(assignment.id);
       const place = placeOf(recordOf(assignment.place));
       if (assignmentId === null || !place) continue;
+      if (assignment.route_excluded === true) routeExcluded.push(placeIds.length);
       placeIds.push(place.id);
       card.assignments.set(assignmentId, { dayId: id, placeId: place.id });
       if (!card.places.has(place.id)) card.places.set(place.id, place);
@@ -207,6 +212,7 @@ export function buildTripCard(
       date: str(day.date),
       title: str(day.title),
       placeIds,
+      ...(routeExcluded.length ? { routeExcluded } : {}),
     });
   }
   for (const item of rowsOf(recordOf(root.packing).items)) {
@@ -365,6 +371,8 @@ export function renderTripCard(card: TripCard): string {
   const lines = [`Trip: ${card.title}`];
   if (card.startDate || card.endDate) lines.push(`Dates: ${card.startDate ?? '?'} to ${card.endDate ?? '?'}`);
   if (card.currency) lines.push(`Currency: ${card.currency}`);
+  if (card.categories?.length)
+    lines.push(`Available place categories (id, name, icon): ${JSON.stringify(card.categories)}`);
   const centre = tripCentre(card);
   if (centre) lines.push(`Around: ${centre} (the middle of the trip's places; search near it directly)`);
   lines.push('', 'Days (day id | date | title | places as name (place id, google place id if known)):');

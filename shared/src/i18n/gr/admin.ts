@@ -302,7 +302,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.transitousHint':
     'Κοινοτικές ροές GTFS. Δωρεάν και χωρίς κλειδί, με την καλύτερη κάλυψη στην Ευρώπη.',
   'admin.transitProvider.googleHint':
-    'Χρησιμοποιεί το παραπάνω κλειδί Google, για περιοχές χωρίς δεδομένα στο Transitous. Χρεώνεται ανά αναζήτηση, όσο δεν υπάρχει κλειδί, χρησιμοποιείται το Transitous.',
+    'Απαντά στην αναζήτηση συγκοινωνιών με το παραπάνω κλειδί Google, με χρέωση ανά αναζήτηση. Όπου το Google δεν βρίσκει διαδρομή, απαντά το Transitous, όπως και όσο δεν υπάρχει κλειδί.',
   'admin.transitProvider.noKeyWarning':
     'Έχει επιλεγεί το Google, αλλά δεν έχει ρυθμιστεί κλειδί Google, η αναζήτηση μέσων μεταφοράς εξακολουθεί να χρησιμοποιεί το Transitous. Προσθέστε κλειδί στα Κλειδιά API παραπάνω.',
   'admin.transitProvider.personalKeyWarning':
@@ -901,9 +901,9 @@ const admin: TranslationStrings = {
   'admin.addons.catalog.journey.name': 'Ταξίδι',
   'admin.addons.catalog.journey.description':
     'Παρακολούθηση ταξιδιών & ημερολόγιο ταξιδιών με αφίξεις, φωτογραφίες και καθημερινές ιστορίες',
-  'admin.addons.catalog.collections.name': 'Συλλογές',
+  'admin.addons.catalog.collections.name': 'Τα μέρη μου',
   'admin.addons.catalog.collections.description':
-    'Συγκεντρώστε τοποθεσίες από κάθε ταξίδι σε λίστες με όνομα και χρησιμοποιήστε τις ξανά',
+    'Κάθε μέρος από τα ταξίδια και τις λίστες σου σε μία προβολή, με ονομασμένες λίστες για συλλογή και επαναχρησιμοποίηση',
   'admin.passkey.title': 'Σύνδεση με passkey',
   'admin.passkey.cardHint':
     'Επιτρέψτε στους χρήστες να συνδέονται με passkeys (WebAuthn). Απενεργοποιημένο από προεπιλογή.',
@@ -1065,8 +1065,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.description':
     'Μία σύνδεση για τον βοηθό και την εισαγωγή κρατήσεων. Το MCP επιτρέπει σε άλλες εφαρμογές ΤΝ να χρησιμοποιούν το TREK.',
   'admin.addons.ai.setup': 'Ρύθμιση ΤΝ',
-  'admin.addons.ai.dialogSub':
-    'Η σύνδεση που μοιράζονται ο βοηθός και η ανάλυση με ΤΝ, και τι μπορεί να κάνει ο καθένας.',
   'admin.addons.ai.tab.connection': 'Σύνδεση',
   'admin.addons.ai.parsing.readsWith': 'Διαβάζει κρατήσεις με',
   'admin.addons.ai.parsing.own': 'Δική της σύνδεση',
@@ -1176,5 +1174,8 @@ const admin: TranslationStrings = {
   'admin.servicesCard.title': 'Αναζήτηση τοποθεσιών και δρομολόγηση',
   'admin.servicesCard.hint':
     'Οι δικές υπηρεσίες του TREK, ποιος πάροχος απαντά στην αναζήτηση και στα μέσα μεταφοράς, και το αρχείο αναζητήσεων.',
+  'admin.atlasCompare.subtitle':
+    'Οι ταξιδιώτες αυτής της εγκατάστασης βλέπουν την κατάταξη του Atlas και τα εμβλήματα των άλλων. Ο καθένας μπορεί και πάλι να κρυφτεί.',
+  'admin.atlasCompare.title': 'Κατάταξη και προφίλ',
 };
 export default admin;

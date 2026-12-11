@@ -1,3 +1,4 @@
+import { focusRevealedEditor } from '../shared/dialogFocus'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, Lock, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from '../../i18n'
@@ -53,7 +54,7 @@ const BADGE = 'inline-flex h-6 min-w-[40px] items-center justify-center rounded-
 const BADGE_EMPTY = 'inline-flex h-6 min-w-[40px] items-center justify-center rounded-full border border-dashed border-edge text-content-faint transition-colors group-hover:border-content-faint'
 /** Shown and edited, a cell keeps one height, so a row never grows while you type in it. */
 const CELL_H = 'h-7'
-const INPUT = `${CELL_H} w-full min-w-0 rounded-[8px] border border-edge bg-surface-input px-1.5 py-0 leading-none text-content outline-none focus:ring-2 focus:ring-[color:var(--text-primary)]`
+const INPUT = `${CELL_H} w-full min-w-0 rounded-[8px] border border-edge bg-surface-input px-1.5 py-0 leading-none text-content outline-none trek-field-focus`
 
 const hasPayers = (e: BudgetItem) => (e.payers || []).some(p => p.amount !== 0)
 
@@ -309,7 +310,7 @@ function TextInput({ value, onSave, onCancel, label, numeric = false }: {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(onCancel) }
   }
   return (
-    <input autoFocus type="text" value={draft} aria-label={label} inputMode={numeric ? 'decimal' : undefined}
+    <input ref={focusRevealedEditor} type="text" value={draft} aria-label={label} inputMode={numeric ? 'decimal' : undefined}
       onChange={ev => setDraft(ev.target.value)} onKeyDown={onKey} onBlur={() => finish(() => onSave(draft))}
       className={`${INPUT} ${numeric ? 'text-center tabular-nums' : ''}`} />
   )

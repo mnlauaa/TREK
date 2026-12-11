@@ -2,7 +2,7 @@
 
 The Map tab controls which map engine and tile source TREK uses in the Trip Planner and Journey maps.
 
-> **Note:** The Atlas view always uses Leaflet regardless of this setting.
+> **Note:** The Atlas draws its own globe and does not use this setting.
 
 ![Map Settings](assets/UsrSettingsMap.png)
 
@@ -23,6 +23,8 @@ Choose the rendering engine:
 | **MapLibre GL** | Vector tiles from **OpenFreeMap**. **No access token required** — this is the reason to pick it over Mapbox GL. |
 
 Each GL provider stores its style in its own slot (`mapbox_style` for Mapbox GL, `maplibre_style` for MapLibre GL), so switching providers never clobbers the other one's style.
+
+New TREK installations from 5.3 use MapLibre GL with OpenFreeMap Liberty by default. An upgraded installation keeps its existing provider and styles. The administrator can set the starting provider for users, and users can still choose their own.
 
 ## Leaflet — tile source
 
@@ -139,7 +141,7 @@ Enables antialiasing and globe projection for sharper edges. May impact performa
 
 ## MapLibre GL — style
 
-MapLibre GL renders OpenFreeMap vector tiles and needs **no token at all**, so there is no token field on this provider — just a style.
+MapLibre GL can draw an OpenFreeMap style, follow the light or dark theme, or draw the tile template in **Map settings**. A template that requires a different projection or that MapLibre cannot load opens in Leaflet with the same template. MapLibre GL needs no access token of its own.
 
 **Built-in style presets:**
 

@@ -60,7 +60,7 @@ Allow login via external providers like Google, Apple, Authentik or Keycloak.
 
 Configure which file types users can upload. Enter comma-separated extensions without dots, for example `jpg,png,pdf,doc`, and press **Save**. A single `*` allows every type.
 
-The default list is `jpg,jpeg,png,gif,webp,heic,pdf,doc,docx,xls,xlsx,txt,csv,pkpass,pkpasses,md,markdown`.
+The default list is `jpg,jpeg,png,gif,webp,heic,pdf,doc,docx,xls,xlsx,txt,csv,pkpass,pkpasses,md,markdown,eml`.
 
 Two rules apply whatever the field says:
 
@@ -86,7 +86,7 @@ Inside the TREK Places API block. One switch turns sharing on for the whole inst
 Which service answers public transit search. It saves as soon as you pick.
 
 - **Transitous (free)**, the default: community GTFS feeds, free and keyless, with the best coverage in Europe.
-- **Google**: uses the Google API key below, for regions Transitous has no data for. Google bills each search.
+- **Google**: answers every search with the Google API key below, which helps in regions Transitous has no data for. Google bills each search. Where Google finds no route itself, Transitous answers instead (see below).
 
 With **Google** picked but no Google key configured, a warning says transit search is still using Transitous. When only your own personal Google key is set, a warning says that other members still fall back to Transitous until the key is saved under **API Keys** as the instance key. See [Transport-Flights-Trains-Cars](Transport-Flights-Trains-Cars).
 

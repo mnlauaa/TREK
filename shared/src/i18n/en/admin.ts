@@ -293,7 +293,7 @@ const admin: TranslationStrings = {
   'admin.transitProvider.google': 'Google',
   'admin.transitProvider.transitousHint': 'Community GTFS feeds. Free and keyless, with the best coverage in Europe.',
   'admin.transitProvider.googleHint':
-    'Uses the Google API key above, for regions Transitous has no data for. Billed per search; Transitous is used while no key is set.',
+    'Answers transit search with the Google API key above, billed per search. Where Google finds no route, Transitous answers instead, as it does while no key is set.',
   'admin.transitProvider.noKeyWarning':
     'Google is selected, but no Google API key is configured; transit search is still using Transitous. Add a key under API Keys above.',
   'admin.transitProvider.personalKeyWarning':
@@ -875,8 +875,9 @@ const admin: TranslationStrings = {
   'admin.addons.catalog.journey.name': 'Journey',
   'admin.addons.catalog.journey.description':
     'Trip tracking & travel journal with check-ins, photos, and daily stories',
-  'admin.addons.catalog.collections.name': 'Collections',
-  'admin.addons.catalog.collections.description': 'Collect places from any trip into named lists and reuse them',
+  'admin.addons.catalog.collections.name': 'Places',
+  'admin.addons.catalog.collections.description':
+    'Every place from your trips and lists in one view, with named lists to collect and reuse them',
   'admin.passkey.title': 'Passkey login',
   'admin.passkey.cardHint': 'Let users sign in with passkeys (WebAuthn). Off by default.',
   'admin.passkey.login': 'Enable passkey login',
@@ -1013,7 +1014,6 @@ const admin: TranslationStrings = {
   'admin.addons.ai.description':
     'One connection for the assistant and booking import. MCP lets other AI apps use TREK.',
   'admin.addons.ai.setup': 'Set up AI',
-  'admin.addons.ai.dialogSub': 'The connection the assistant and AI parsing share, and what each of them may do.',
   'admin.addons.ai.tab.connection': 'Connection',
   'admin.addons.ai.parsing.readsWith': 'Reads bookings with',
   'admin.addons.ai.parsing.own': 'Own connection',
@@ -1119,5 +1119,8 @@ const admin: TranslationStrings = {
   'admin.contribute.prompt.thanks': 'Thank you. Place details are now shared.',
   'admin.servicesCard.title': 'Place search and routing',
   'admin.servicesCard.hint': "TREK's own services, which provider answers search and transit, and the search log.",
+  'admin.atlasCompare.title': 'Ranking and profiles',
+  'admin.atlasCompare.subtitle':
+    'Travellers on this instance see the Atlas ranking and each other’s badges. Each user can still hide themselves.',
 };
 export default admin;

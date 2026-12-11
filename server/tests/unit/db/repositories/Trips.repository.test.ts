@@ -13,6 +13,10 @@ import type { EntityData } from '@mikro-orm/core';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+function expectedTrip({ tags_json, ...fields }: Record<string, unknown>) {
+  return { ...fields, tags: typeof tags_json === 'string' ? JSON.parse(tags_json) : [] };
+}
+
 const testDb = createSnapshotTestDb();
 let t: TestOrm;
 let trips: TripsRepository;
@@ -238,7 +242,7 @@ describe('TripsRepository — TripMembersService / TripReadModelService (Plan 3c
       // test-sql-allow: the legacy statement is the oracle the repository read is held to.
       const legacyRow = testDb.prepare('SELECT * FROM trips WHERE id = ?').get(trip.id);
       const row = await trips.findRaw(trip.id);
-      expect(row).toEqual(legacyRow);
+      expect(row).toEqual(expectedTrip(legacyRow as Record<string, unknown>));
       expect(row?.feed_token).toBe('secret-token');
     });
 
@@ -329,7 +333,7 @@ describe('TripsRepository.findForViewer / listForUser / activeTrip (Plan 3c Task
         )
         .get({ userId: owner.id, tripId: trip.id });
       const row = await trips.findForViewer(trip.id, owner.id);
-      expect(row).toEqual(legacyOwner);
+      expect(row).toEqual(expectedTrip(legacyOwner as Record<string, unknown>));
       // createTrip's own start_date/end_date span already generates 5 days;
       // the two explicit createDay calls above add 2 more, for 7 total.
       expect(row).toMatchObject({
@@ -356,7 +360,7 @@ describe('TripsRepository.findForViewer / listForUser / activeTrip (Plan 3c Task
         )
         .get({ userId: member.id, tripId: trip.id });
       const memberRow = await trips.findForViewer(trip.id, member.id);
-      expect(memberRow).toEqual(legacyMember);
+      expect(memberRow).toEqual(expectedTrip(legacyMember as Record<string, unknown>));
       expect(memberRow).toMatchObject({ is_owner: 0, day_count: 7, place_count: 3, shared_count: 1 });
     });
 
@@ -376,7 +380,7 @@ describe('TripsRepository.findForViewer / listForUser / activeTrip (Plan 3c Task
         )
         .get({ userId: owner.id, tripId: trip.id });
       const row = await trips.findForViewer(trip.id, owner.id);
-      expect(row).toEqual(legacy);
+      expect(row).toEqual(expectedTrip(legacy as Record<string, unknown>));
       expect(row).toMatchObject({
         description: null,
         start_date: null,
@@ -429,7 +433,7 @@ describe('TripsRepository.findForViewer / listForUser / activeTrip (Plan 3c Task
         )
         .all({ userId: owner.id });
       const rows = await trips.listForUser(owner.id, null);
-      expect(rows).toEqual(legacy);
+      expect(rows).toEqual(legacy.map((row) => expectedTrip(row as Record<string, unknown>)));
       expect(rows.map((r) => r.id).sort()).toEqual([owned.id, shared.id, archived.id].sort());
     });
 
@@ -450,7 +454,9 @@ describe('TripsRepository.findForViewer / listForUser / activeTrip (Plan 3c Task
       `,
         )
         .all({ userId: owner.id, archived: 1 });
-      expect(await trips.listForUser(owner.id, 1)).toEqual(legacyArchived);
+      expect(await trips.listForUser(owner.id, 1)).toEqual(
+        legacyArchived.map((row) => expectedTrip(row as Record<string, unknown>)),
+      );
       expect((await trips.listForUser(owner.id, 1)).map((r) => r.id)).toEqual([archived.id]);
       expect((await trips.listForUser(owner.id, 0)).map((r) => r.id)).toEqual([active.id]);
     });
@@ -1082,7 +1088,7 @@ describe('TripsRepository.listOwnedOrMember — AT1 parity with the legacy state
     const legacy = testDb.prepare(LEGACY_OWNED_OR_MEMBER).all(caller.id, caller.id, caller.id);
     const rows = await trips.listOwnedOrMember(caller.id);
 
-    expect(rows).toEqual(legacy);
+    expect(rows).toEqual(legacy.map((row) => expectedTrip(row as Record<string, unknown>)));
     expect(rows.map((r) => r.id)).toEqual([memberOf.id, owned.id]);
   });
 
@@ -1182,36 +1188,47 @@ describe('TripsRepository.listIdTitleOrderedByTitle (Plan 4 Task 1, RI2)', () =>
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('TripsRepository.countTripsAndDaysForUser (AT42, AtlasService#getTravelStats)', () => {
+  const TODAY = '2026-06-15';
+
   it('TRIPREPO-066: matches the legacy COUNT(DISTINCT) statement, owner and member trips, archived trips still counted', async () => {
     const { user: owner } = createUser(testDb);
     const { user: member } = createUser(testDb);
     const { user: stranger } = createUser(testDb);
-    const tripA = createTrip(testDb, owner.id);
-    createDay(testDb, tripA.id);
-    createDay(testDb, tripA.id);
-    const tripB = createTrip(testDb, owner.id); // archived, still counts
+    const tripA = createTrip(testDb, owner.id, { start_date: '2026-05-01', end_date: '2026-05-02' });
+    const tripB = createTrip(testDb, owner.id, { start_date: '2026-04-01', end_date: '2026-04-01' }); // archived, still counts
     await setTrip(tripB.id, { is_archived: 1 });
-    createDay(testDb, tripB.id);
     addTripMember(testDb, tripA.id, member.id);
 
     // test-sql-allow: the legacy statement is the oracle the repository read is held to.
     const legacy = testDb
       .prepare(
         `
-      SELECT COUNT(DISTINCT t.id) as trips, COUNT(DISTINCT d.id) as days
+      SELECT COUNT(DISTINCT t.id) as trips, COUNT(DISTINCT CASE WHEN d.date <= ? THEN d.id END) as days
       FROM trips t LEFT JOIN days d ON d.trip_id = t.id LEFT JOIN trip_members tm ON t.id = tm.trip_id
-      WHERE (t.user_id = ? OR tm.user_id = ?)`,
+      WHERE (t.user_id = ? OR tm.user_id = ?) AND COALESCE(t.start_date, t.end_date) <= ?`,
       )
-      .get(owner.id, owner.id) as { trips: number; days: number };
+      .get(TODAY, owner.id, owner.id, TODAY) as { trips: number; days: number };
 
-    const typedOwner = await trips.countTripsAndDaysForUser(owner.id);
+    const typedOwner = await trips.countTripsAndDaysForUser(owner.id, TODAY);
     expect(typedOwner).toEqual(legacy);
     expect(typedOwner).toEqual({ trips: 2, days: 3 });
 
-    const typedMember = await trips.countTripsAndDaysForUser(member.id);
+    const typedMember = await trips.countTripsAndDaysForUser(member.id, TODAY);
     expect(typedMember).toEqual({ trips: 1, days: 2 });
 
-    expect(await trips.countTripsAndDaysForUser(stranger.id)).toEqual({ trips: 0, days: 0 });
+    expect(await trips.countTripsAndDaysForUser(stranger.id, TODAY)).toEqual({ trips: 0, days: 0 });
+  });
+
+  it('TRIPREPO-069: leaves out planned trips and ideas, and counts a trip under way up to today (#3363)', async () => {
+    const { user } = createUser(testDb);
+    createTrip(testDb, user.id, { start_date: '2026-05-01', end_date: '2026-05-03' }); // past: 1 trip, 3 days
+    createTrip(testDb, user.id, { start_date: '2026-06-14', end_date: '2026-06-18' }); // under way: 1 trip, 2 days so far
+    createTrip(testDb, user.id, { start_date: '2026-07-01', end_date: '2026-07-10' }); // planned: nothing yet
+    const idea = createTrip(testDb, user.id); // an idea without dates: nothing
+    createDay(testDb, idea.id);
+    createDay(testDb, idea.id);
+
+    expect(await trips.countTripsAndDaysForUser(user.id, TODAY)).toEqual({ trips: 2, days: 5 });
   });
 });
 

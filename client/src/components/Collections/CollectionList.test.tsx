@@ -53,6 +53,7 @@ interface Handlers {
 function renderList(over: Partial<{
   selectMode: boolean;
   selectedIds: number[];
+  onReorder: (ids: number[]) => void;
   selectedPlaceId: number | null;
   onStatusChange: ((placeId: number, status: string) => void) | undefined;
 }> = {}, handlers?: Handlers) {
@@ -66,6 +67,8 @@ function renderList(over: Partial<{
     <CollectionList
       places={places}
       labels={[]}
+      reorderEnabled={!!over.onReorder}
+      onReorder={over.onReorder}
       selectedPlaceId={over.selectedPlaceId ?? null}
       selectMode={over.selectMode ?? false}
       selectedIds={over.selectedIds ?? []}
@@ -96,9 +99,9 @@ describe('CollectionList', () => {
     expect(screen.getByText('Golden Gate, San Francisco')).toBeInTheDocument();
   });
 
-  it('FE-COMP-COLLIST-003: renders the category name for the categorised place', () => {
+  it('FE-COMP-COLLIST-003: names the category of the categorised place on its icon', () => {
     renderList();
-    expect(screen.getByText('Cafe')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Cafe' })).toBeInTheDocument();
   });
 
   it('FE-COMP-COLLIST-004: clicking a row calls onOpenPlace with the place id', async () => {
@@ -133,6 +136,17 @@ describe('CollectionList', () => {
     // idea → want, and the badge stops propagation so the row does not open.
     expect(h.onStatusChange).toHaveBeenCalledWith(101, 'want');
     expect(h.onOpenPlace).not.toHaveBeenCalled();
+  });
+
+  it('keeps keyboard input on the reorder handle separate from opening the place', async () => {
+    const user = userEvent.setup();
+    const onReorder = vi.fn();
+    const { onOpenPlace } = renderList({ onReorder });
+    const handle = screen.getByRole('button', { name: t('collections.reorderHandle', { name: cafe.name }) });
+    handle.focus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onReorder).toHaveBeenCalledWith([bridge.id, cafe.id]);
+    expect(onOpenPlace).not.toHaveBeenCalled();
   });
 
   it('FE-COMP-COLLIST-008: the status badge is read-only (not a button) when onStatusChange is undefined', () => {

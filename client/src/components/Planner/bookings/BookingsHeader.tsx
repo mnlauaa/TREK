@@ -84,7 +84,7 @@ export default function BookingsHeader(p: BookingsHeaderProps) {
 
       {hasEntries && (
         <>
-          <label className="flex h-9 w-[200px] items-center gap-2 rounded-[10px] bg-surface-card px-3 text-content-faint focus-within:ring-2 focus-within:ring-[color:var(--text-primary)]">
+          <label className="flex h-9 w-[200px] items-center gap-2 rounded-[10px] bg-surface-card px-3 text-content-faint focus-within:ring-2 focus-within:ring-accent">
             <Search size={14} strokeWidth={2} className="flex-none" />
             <input
               ref={searchRef}
@@ -163,7 +163,7 @@ function usePopover() {
 
 function Menu({ children, onClose, width = 260 }: { children: ReactNode; onClose: () => void; width?: number }) {
   return (
-    <div role="menu" onKeyDown={e => { if (e.key === 'Escape') onClose() }} className="absolute end-0 top-11 z-30" style={{ ...POPOVER, width }}>
+    <div role="menu" tabIndex={-1} onKeyDown={e => { if (e.key === 'Escape') onClose() }} className="absolute end-0 top-11 z-30" style={{ ...POPOVER, width }}>
       {children}
     </div>
   )

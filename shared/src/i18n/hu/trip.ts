@@ -98,8 +98,7 @@ const trip: TranslationStrings = {
   'transit.durationLabel': 'Időtartam',
   'transit.transfersLabel': 'Átszállások',
   'transit.walkLabel': 'Gyaloglás',
-  'transit.searchHint':
-    'Keress valós összeköttetéseket, és add hozzá őket közvetlenül a naphoz – adatok a Transitous révén.',
+  'transit.searchHint': 'Keress valós összeköttetéseket, és add hozzá őket közvetlenül a naphoz.',
   'trip.confirm.deletePlaceNight': 'Ezzel a(z) „{name}” helyen foglalt szállás is törlődik.',
   'trip.confirm.deletePlaceBooked':
     'Ezzel a(z) „{name}” helyen foglalt szállás, a(z) „{booking}” foglalás és a hozzá kapcsolt kiadások is törlődnek.',
@@ -117,11 +116,8 @@ const trip: TranslationStrings = {
     'Funkciók be- vagy kikapcsolása csak ehhez az utazáshoz. Ez az utazás minden résztvevőjére vonatkozik.',
   'trip.addons.thisTripOnly': 'Csak ez az utazás',
   'trip.form.coverTitle': 'Borítókép',
-  'trip.form.coverHint': 'Az utazás kártyáján és a tervező tetején jelenik meg.',
   'trip.form.aboutTitle': 'Név és leírás',
-  'trip.form.aboutHint': 'Hogy hívják az utazást, és miről szól.',
   'trip.form.whenTitle': 'Dátumok és pénznem',
-  'trip.form.whenHint': 'Mikor van az utazás, milyen pénznemben fizettek, és mikor kapsz emlékeztetőt.',
   'trip.tabs.journal': 'Napló',
   'trip.journal.title': 'Napló',
   'trip.journal.hint':
