@@ -164,7 +164,7 @@ export default function CustomSelect({
 
   const sm = size === 'sm'
   const availableOptionsHeight = (anchored?.maxHeight ?? 220) - (searchable ? 38 : 0)
-  const optionsHeight = bounded ? Math.max(0, availableOptionsHeight - 2) : Math.max(96, availableOptionsHeight)
+  const optionsHeight = bounded ? 220 : Math.min(220, Math.max(96, availableOptionsHeight))
 
   const closeMenu = () => {
     setOpen(false)
@@ -265,6 +265,10 @@ export default function CustomSelect({
           boxShadow: 'var(--shadow-dropdown)',
           overflow: 'hidden',
           animation: 'trek-menu-enter 200ms cubic-bezier(0.23, 1, 0.32, 1)',
+          // Cap the whole menu so theme padding and the search field share its available space.
+          ...(bounded && anchored ? {
+            display: 'flex', flexDirection: 'column', boxSizing: 'border-box', maxHeight: anchored.maxHeight,
+          } : {}),
           overflowWrap: bounded ? 'anywhere' : undefined,
           transformOrigin: anchored?.flipped ? 'bottom center' : 'top center',
           willChange: 'transform, opacity',
@@ -293,7 +297,7 @@ export default function CustomSelect({
           {/* Options — capped at whatever the viewport still shows, so a list opened
               beside an on-screen keyboard shrinks instead of hiding under it (#2000). */}
           <div className="trek-select-options" style={{
-            maxHeight: Math.min(220, optionsHeight),
+            maxHeight: optionsHeight,
             overflowY: 'auto',
             // The panel is portaled to document.body and positioned fixed, so its
             // scroll chain runs to the viewport rather than to the sheet it looks
